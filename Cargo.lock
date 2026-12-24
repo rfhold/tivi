@@ -361,6 +361,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "computer-use-dots"
+version = "0.4.0"
+source = "git+https://git.holdenitdown.net/rfhold/computer-use?rev=13f9323b9fb038e2903113d8d87f3f0993e02c44#13f9323b9fb038e2903113d8d87f3f0993e02c44"
+dependencies = [
+ "cosmic-text",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3160,10 +3168,10 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tivi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
- "cosmic-text",
+ "computer-use-dots",
  "freedesktop-icons",
  "iced",
  "iced_layershell",

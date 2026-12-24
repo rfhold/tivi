@@ -1,11 +1,11 @@
 [package]
 name = "tivi"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-cosmic-text = { version = "0.15", default-features = false, features = ["std", "swash"] }
+computer-use-dots = { git = "https://git.holdenitdown.net/rfhold/computer-use", rev = "13f9323b9fb038e2903113d8d87f3f0993e02c44" }
 freedesktop-icons = "0.4"
 iced = { version = "0.14", default-features = false, features = ["advanced", "image-without-codecs", "lazy", "svg", "tiny-skia", "tokio", "wayland", "wgpu-bare"] }
 iced_layershell = { version = "0.19", default-features = false }

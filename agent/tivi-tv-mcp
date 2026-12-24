@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Stdio MCP server: open Tivi apps, go Home, and draw on the overlay."""
+"""Stdio MCP server: open Tivi apps, go Home, and show progress."""
 import configparser, json, pathlib, subprocess, sys, time
 
 APPS = pathlib.Path.home() / ".local/share/applications"
@@ -49,32 +49,11 @@ def go_home():
     return "The Tivi home screen is showing."
 
 
-def overlay(method, signature="", *args):
+def say(text):
     name = "io.github.rfhold.Tivi.Overlay"
-    run("busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, method,
-        *([signature, "--", *map(str, args)] if signature else []))
-    return "Shown on the TV." if signature else "Cleared."
-
-
-def pixel(args, name):
-    value = args[name]
-    if type(value) is not int or value < 0:
-        raise ValueError(f"{name} must be a whole number of capture pixels")
-    return value
-
-
-def milliseconds(args):
-    return round(max(2, min(60, args.get("seconds", 12))) * 1000)
-
-
-def drawing(name, description, points):
-    pixels = {point: {"type": "integer", "minimum": 0} for point in points}
-    return {"name": name, "description": description,
-            "inputSchema": {"type": "object", "additionalProperties": False, "required": [*points, "text"],
-                            "properties": {**pixels,
-                                           "text": {"type": "string", "description": "A few words shown beside it."},
-                                           "seconds": {"type": "number", "minimum": 2, "maximum": 60,
-                                                       "description": "How long it stays. Default 12."}}}}
+    run("busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, "Status",
+        "ssu", "--", "agent", text, "300000")
+    return "Shown on the TV."
 
 
 def tools():
@@ -84,15 +63,9 @@ def tools():
                          "properties": {"name": {"type": "string", "enum": list(apps())}}}},
         {"name": "go_home", "description": "Show the Tivi home screen. Apps keep running.",
          "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}}},
-        drawing("highlight", "Draw a thin outline around something on screen. x and y are its top left corner "
-                "in capture pixels. Replaces the previous drawing.", ["x", "y", "width", "height"]),
-        drawing("point", "Mark one point with a dot and a short line to a label, for small things. Uses capture pixels. "
-                "Replaces the previous drawing.", ["x", "y"]),
         {"name": "say", "description": "Show a short progress message at the top of the TV during a longer task.",
          "inputSchema": {"type": "object", "additionalProperties": False, "required": ["text"],
                          "properties": {"text": {"type": "string"}}}},
-        {"name": "clear_drawing", "description": "Remove the current drawing early.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}}},
     ]
 
 
@@ -102,13 +75,7 @@ def call(params):
         match params["name"]:
             case "open_app": text = open_app(args["name"])
             case "go_home": text = go_home()
-            case "highlight":
-                area = [pixel(args, name) for name in ("x", "y", "width", "height")]
-                text = overlay("Highlight", "uuuusu", *area, args["text"], milliseconds(args))
-            case "point":
-                text = overlay("Point", "uusu", pixel(args, "x"), pixel(args, "y"), args["text"], milliseconds(args))
-            case "say": text = overlay("Status", "ssu", "agent", args["text"], 300_000)
-            case "clear_drawing": text = overlay("ClearNote")
+            case "say": text = say(args["text"])
             case other: raise ValueError(f"Unknown tool {other}")
         return {"content": [{"type": "text", "text": text}]}
     except Exception as error:

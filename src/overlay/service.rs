@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use computer_use_dots::Tone;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process;
@@ -15,7 +16,7 @@ use zbus::fdo::{self, RequestNameFlags};
 use zbus::object_server::SignalEmitter;
 
 use super::notices::Notice;
-use super::scene::{Content, Rect, Tone};
+use super::scene::Content;
 use super::{Command, device};
 use crate::config;
 
@@ -82,10 +83,6 @@ impl Overlay {
             .send(command)
             .map_err(|_| fdo::Error::Failed("The overlay has stopped".into()))
     }
-
-    fn note(&self, content: Content, milliseconds: u32) -> fdo::Result<()> {
-        self.send(Command::Show(content, lifetime(milliseconds)?))
-    }
 }
 
 fn lifetime(milliseconds: u32) -> fdo::Result<Duration> {
@@ -112,7 +109,7 @@ fn words(text: &str) -> String {
     words
 }
 
-/// Positions are physical pixels, as in a screen capture.
+/// Heights are physical pixels, as in a screen capture.
 #[zbus::interface(name = "io.github.rfhold.Tivi.Overlay")]
 impl Overlay {
     fn status(&self, kind: &str, text: &str, milliseconds: u32) -> fdo::Result<()> {
@@ -124,46 +121,21 @@ impl Overlay {
             _ => return Err(fdo::Error::InvalidArgs("Unknown status".into())),
         };
         let text = words(text);
-        self.note(
-            Content::Status {
-                tone,
-                pill,
-                low: false,
-                text,
-            },
-            milliseconds,
-        )
+        let content = Content::Status {
+            tone,
+            pill,
+            low: false,
+            text,
+        };
+        self.send(Command::Show(content, lifetime(milliseconds)?))
     }
 
-    fn highlight(
-        &self,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-        text: &str,
-        milliseconds: u32,
-    ) -> fdo::Result<()> {
-        let [x, y, w, h] = [x, y, width, height].map(|part| part.min(16_384) as f32);
-        let area = Rect { x, y, w, h };
-        self.note(
-            Content::Highlight {
-                area,
-                text: words(text),
-            },
-            milliseconds,
-        )
-    }
-
-    fn point(&self, x: u32, y: u32, text: &str, milliseconds: u32) -> fdo::Result<()> {
-        let tip = (x.min(16_384) as f32, y.min(16_384) as f32);
-        self.note(
-            Content::Point {
-                tip,
-                text: words(text),
-            },
-            milliseconds,
-        )
+    /// Keeps the status clear of a mark another program is drawing around these
+    /// heights. No time at all means the mark has gone.
+    fn avoid(&self, top: u32, bottom: u32, milliseconds: u32) -> fdo::Result<()> {
+        let [top, bottom] = [top, bottom].map(|edge| edge.min(16_384) as f32);
+        let time = Duration::from_millis(milliseconds.min(LONGEST).into());
+        self.send(Command::Avoid(top, bottom, time))
     }
 
     /// A level from 0 to 100, for the brightness and microphone keys.
@@ -172,11 +144,6 @@ impl Overlay {
             percent: percent.min(100),
             label: words(label),
         })
-    }
-
-    /// Removes the highlight or arrow and keeps the status.
-    fn clear_note(&self) -> fdo::Result<()> {
-        self.send(Command::ClearNote)
     }
 
     fn clear(&self) -> fdo::Result<()> {

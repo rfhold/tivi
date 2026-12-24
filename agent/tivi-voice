@@ -32,9 +32,9 @@ def show(kind, text, seconds=8):
                     "Status", "ssu", "--", kind, text, str(int(seconds * 1000))], check=True, capture_output=True)
 
 
-def clear(method="Clear"):
+def clear():
     name = "io.github.rfhold.Tivi.Overlay"
-    subprocess.run(["busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, method],
+    subprocess.run(["busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, "Clear"],
                    capture_output=True)
 
 
@@ -130,7 +130,6 @@ def main():
         return
     if not recording():
         if stop_agent():
-            clear("ClearNote")
             show("agent", "Stopped", 3)
             return
         started = hex_("dictation", "start")

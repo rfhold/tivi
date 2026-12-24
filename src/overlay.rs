@@ -1,4 +1,4 @@
-//! `tivi overlay`: the agent's messages and pointers, the volume and app
+//! `tivi overlay`: the agent's messages, the volume and app
 //! notifications, drawn above every app.
 //! It runs apart from the Home screen and never takes input.
 
@@ -11,8 +11,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::{config, device};
+use computer_use_dots::{Card, FADE, Rect, SHADOW, Text};
 use notices::{Notice, Queue};
-use scene::{Card, Content, FADE, Rect, SHADOW, Text};
+use scene::Content;
 pub(crate) use service::{PATH, Past, SERVICE};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -41,7 +42,9 @@ const HIDE_LIMIT: Duration = Duration::from_secs(65);
 
 enum Command {
     Show(Content, Duration),
-    ClearNote,
+    /// Something else is marking the screen from the first height to the
+    /// second, in capture pixels.
+    Avoid(f32, f32, Duration),
     Clear,
     Level {
         percent: u32,
@@ -56,8 +59,9 @@ enum Command {
 
 /// What each surface is for. Later ones draw above earlier ones.
 const STATUS: usize = 0;
-const NOTE: usize = 1;
-const LEVEL: usize = 2;
+const LEVEL: usize = 1;
+/// Room for a mark's outline and label beyond the thing it marks.
+const MARK_ROOM: f32 = 60.0;
 
 /// Clear of the bar, or of Home's toolbar.
 fn toast_top() -> f32 {
@@ -89,6 +93,15 @@ struct Shown {
     ends: Instant,
 }
 
+struct Screen {
+    output: wl_output::WlOutput,
+    /// In logical points.
+    size: (f32, f32),
+    /// Capture pixels per point.
+    ratio: f32,
+    scale: i32,
+}
+
 struct Toast {
     notice: Notice,
     shown: Shown,
@@ -108,7 +121,9 @@ struct Overlay {
     shell: LayerShell,
     shm: Shm,
     text: Text,
-    slots: [Option<Shown>; 3],
+    slots: [Option<Shown>; 2],
+    /// Top and bottom of what to leave free, in capture pixels.
+    avoid: Option<(f32, f32, Instant)>,
     /// Top to bottom, oldest first.
     toasts: Vec<Toast>,
     waiting: Queue,
@@ -127,8 +142,9 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         compositor: CompositorState::bind(&globals, &handle)?,
         shell: LayerShell::bind(&globals, &handle)?,
         shm: Shm::bind(&globals, &handle)?,
-        text: Text::new(),
-        slots: [const { None }; 3],
+        text: Text::default(),
+        slots: [const { None }; 2],
+        avoid: None,
         toasts: Vec::new(),
         waiting: Queue::default(),
         closed,
@@ -173,20 +189,17 @@ impl Overlay {
     ) -> Result<(), Box<dyn Error>> {
         match command {
             Command::Show(content, lifetime) => {
-                let is_status = matches!(content, Content::Status { .. });
                 match self.show(content, lifetime, handle) {
-                    Ok(shown) => {
-                        self.slots[if is_status { STATUS } else { NOTE }] = Some(shown);
-                    }
+                    Ok(shown) => self.slots[STATUS] = Some(shown),
                     Err(error) => eprintln!("tivi overlay: {error}"),
                 }
                 self.make_way(handle);
             }
-            Command::ClearNote => self.slots[NOTE] = None,
-            Command::Clear => {
-                self.slots[STATUS] = None;
-                self.slots[NOTE] = None;
+            Command::Avoid(top, bottom, time) => {
+                self.avoid = Some((top, bottom, Instant::now() + time));
+                self.make_way(handle);
             }
+            Command::Clear => self.slots[STATUS] = None,
             Command::Level { percent, label } => {
                 if let Err(error) = self.show_level(percent, label, handle) {
                     eprintln!("tivi overlay: {error}");
@@ -283,7 +296,13 @@ impl Overlay {
         label: String,
         handle: &QueueHandle<Self>,
     ) -> Result<(), Box<dyn Error>> {
-        let low = self.slots[STATUS].is_some();
+        let low = matches!(
+            &self.slots[STATUS],
+            Some(Shown {
+                content: Content::Status { low: false, .. },
+                ..
+            })
+        );
         let content = Content::Level {
             percent,
             label,
@@ -305,24 +324,28 @@ impl Overlay {
         Ok(())
     }
 
-    /// Moves the status to the bottom when a note needs its place.
+    /// Moves the status to the bottom when a mark needs its place.
     fn make_way(&mut self, handle: &QueueHandle<Self>) {
-        let (Some(status), Some(note)) = (&self.slots[STATUS], &self.slots[NOTE]) else {
+        self.avoid.take_if(|(_, _, ends)| *ends <= Instant::now());
+        let (Some(status), Some((top, bottom, _))) = (&self.slots[STATUS], self.avoid) else {
             return;
         };
-        let note = note.card.bounds;
-        let covered = status.card.bounds.overlaps(note);
         let mut content = status.content.clone();
         let Content::Status { low, .. } = &mut content else {
             return;
         };
-        if *low || !covered {
+        let ratio = match self.screen() {
+            Ok(screen) => screen.ratio,
+            Err(_) => return,
+        };
+        let covered = |card: &Card| covers(card.bounds, top / ratio, bottom / ratio);
+        if *low || !covered(&status.card) {
             return;
         }
         *low = true;
         let (started, ends) = (status.started, status.ends);
         match self.show(content, Duration::ZERO, handle) {
-            Ok(moved) if !moved.card.bounds.overlaps(note) => {
+            Ok(moved) if !covered(&moved.card) => {
                 self.slots[STATUS] = Some(Shown {
                     started,
                     ends,
@@ -343,12 +366,7 @@ impl Overlay {
         }
     }
 
-    fn show(
-        &mut self,
-        content: Content,
-        lifetime: Duration,
-        handle: &QueueHandle<Self>,
-    ) -> Result<Shown, Box<dyn Error>> {
+    fn screen(&self) -> Result<Screen, Box<dyn Error>> {
         let output = self.outputs.outputs().next().ok_or("no display")?;
         let info = self
             .outputs
@@ -360,16 +378,33 @@ impl Overlay {
             .iter()
             .find(|mode| mode.current)
             .ok_or("the display is off")?;
-        let screen = (width as f32, height as f32);
-        let ratio = mode.dimensions.0 as f32 / screen.0;
-        let content = to_logical(content, ratio);
-        let scale = info.scale_factor.clamp(1, 4) as u32;
-        let card = Card::new(&mut self.text, &content, screen, scale);
+        Ok(Screen {
+            output,
+            size: (width as f32, height as f32),
+            ratio: mode.dimensions.0 as f32 / width as f32,
+            scale: info.scale_factor.clamp(1, 4),
+        })
+    }
+
+    fn show(
+        &mut self,
+        content: Content,
+        lifetime: Duration,
+        handle: &QueueHandle<Self>,
+    ) -> Result<Shown, Box<dyn Error>> {
+        let Screen {
+            output,
+            size,
+            scale,
+            ..
+        } = self.screen()?;
+        let layout = scene::layout(&mut self.text, &content, size, scale as f32);
+        let card = Card::new(&mut self.text, layout, size, scale as f32);
 
         let surface = self.compositor.create_surface(handle);
         let untouchable = Region::new(&self.compositor)?;
         surface.set_input_region(Some(untouchable.wl_region()));
-        surface.set_buffer_scale(scale as i32);
+        surface.set_buffer_scale(scale);
         let layer = self.shell.create_layer_surface(
             handle,
             surface,
@@ -459,23 +494,9 @@ fn place(layer: &LayerSurface, card: &Card) {
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 }
 
-fn to_logical(content: Content, ratio: f32) -> Content {
-    match content {
-        Content::Highlight { area, text } => Content::Highlight {
-            area: Rect {
-                x: area.x / ratio,
-                y: area.y / ratio,
-                w: area.w / ratio,
-                h: area.h / ratio,
-            },
-            text,
-        },
-        Content::Point { tip, text } => Content::Point {
-            tip: (tip.0 / ratio, tip.1 / ratio),
-            text,
-        },
-        status => status,
-    }
+/// Whether a card is where a mark from `top` to `bottom` is drawn.
+fn covers(card: Rect, top: f32, bottom: f32) -> bool {
+    card.y + SHADOW < bottom + MARK_ROOM && top - MARK_ROOM < card.y + card.h - SHADOW
 }
 
 impl LayerShellHandler for Overlay {
@@ -570,32 +591,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_pixels_become_logical_points() {
-        let area = Rect {
-            x: 1200.0,
-            y: 600.0,
-            w: 300.0,
-            h: 90.0,
+    fn a_mark_needs_room_around_what_it_marks() {
+        let status = Rect {
+            x: 500.0,
+            y: 17.0,
+            w: 280.0,
+            h: 130.0,
         };
-        let content = to_logical(
-            Content::Highlight {
-                area,
-                text: String::new(),
-            },
-            3.0,
-        );
-        let area = Rect {
-            x: 400.0,
-            y: 200.0,
-            w: 100.0,
-            h: 30.0,
-        };
-        assert_eq!(
-            content,
-            Content::Highlight {
-                area,
-                text: String::new()
-            }
-        );
+        assert!(covers(status, 0.0, 30.0));
+        assert!(covers(status, 170.0, 200.0));
+        assert!(!covers(status, 190.0, 260.0));
+        assert!(covers(status, 0.0, 720.0));
     }
 }

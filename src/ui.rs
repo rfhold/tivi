@@ -2123,6 +2123,7 @@ fn settings_span(rows: &[SettingsRow], anchor: usize, metrics: MenuMetrics) -> R
     span.start as f32..span.end as f32
 }
 
+#[cfg(test)]
 fn settings_height(rows: &[SettingsRow], metrics: MenuMetrics) -> f32 {
     settings_span(rows, usize::MAX, metrics).end
 }
