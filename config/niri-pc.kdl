@@ -29,3 +29,6 @@ binds {
     XF86MonBrightnessUp allow-when-locked=true { spawn "tivi" "brightness" "up"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "tivi" "brightness" "down"; }
 }
+
+// What Tivi's settings page saved.
+include "./tivi-input.kdl"

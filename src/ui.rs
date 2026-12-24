@@ -61,6 +61,9 @@ pub(crate) enum Category {
     Bluetooth,
     Display,
     Audio,
+    Input,
+    DefaultApps,
+    Lock,
     Update,
 }
 
@@ -71,6 +74,9 @@ impl Category {
             Self::Bluetooth => "Bluetooth",
             Self::Display => "Display",
             Self::Audio => "Audio",
+            Self::Input => "Keyboard & Pointer",
+            Self::DefaultApps => "Default Apps",
+            Self::Lock => "Lock & Sleep",
             Self::Update => "Update",
         }
     }
@@ -81,7 +87,23 @@ impl Category {
             Self::Bluetooth => include_bytes!("icons/bluetooth.svg"),
             Self::Display => include_bytes!("icons/display.svg"),
             Self::Audio => include_bytes!("icons/audio.svg"),
+            Self::Input => include_bytes!("icons/input.svg"),
+            Self::DefaultApps => include_bytes!("icons/apps.svg"),
+            Self::Lock => include_bytes!("icons/lock.svg"),
             Self::Update => include_bytes!("icons/update.svg"),
+        }
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::Network => "Settings / Wi-Fi / Network",
+            Self::Bluetooth => "Settings / Bluetooth",
+            Self::Display => "Settings / Display",
+            Self::Audio => "Settings / Audio",
+            Self::Input => "Settings / Keyboard & Pointer",
+            Self::DefaultApps => "Settings / Default Apps",
+            Self::Lock => "Settings / Lock & Sleep",
+            Self::Update => "Settings / Update",
         }
     }
 
@@ -91,6 +113,9 @@ impl Category {
             Self::Bluetooth => "Remotes, headphones and controllers",
             Self::Display => "Resolution, refresh rate and interface size",
             Self::Audio => "Volume, mute and where sound plays",
+            Self::Input => "Layout, touchpad and mouse",
+            Self::DefaultApps => "What opens links and files",
+            Self::Lock => "When the screen locks and the computer sleeps",
             Self::Update => "Version and available packages",
         }
     }
@@ -243,6 +268,16 @@ impl Page {
     fn actions(self) -> &'static [Action] {
         match self {
             Self::Home => &[Action::Settings, Action::Power],
+            Self::Settings if crate::config::flags().desktop_settings => &[
+                Action::Open(Category::Network),
+                Action::Open(Category::Bluetooth),
+                Action::Open(Category::Display),
+                Action::Open(Category::Audio),
+                Action::Open(Category::Input),
+                Action::Open(Category::DefaultApps),
+                Action::Open(Category::Lock),
+                Action::Open(Category::Update),
+            ],
             Self::Settings => &[
                 Action::Open(Category::Network),
                 Action::Open(Category::Bluetooth),
@@ -362,6 +397,9 @@ impl Navigation {
             Page::Detail(Category::Bluetooth) => SettingsPage::Bluetooth,
             Page::Detail(Category::Display) => SettingsPage::Display,
             Page::Detail(Category::Update) => SettingsPage::Update,
+            Page::Detail(Category::Input) => SettingsPage::Input,
+            Page::Detail(Category::DefaultApps) => SettingsPage::DefaultApps,
+            Page::Detail(Category::Lock) => SettingsPage::Lock,
             Page::AudioOutput => SettingsPage::AudioOutput,
             _ => return None,
         })
@@ -441,6 +479,10 @@ impl Navigation {
             .collect();
         self.settings_locked = locked;
         self.display_preview = display_preview;
+        // Looking at rows past the selected one.
+        let beyond = self
+            .settings_focus
+            .is_some_and(|focus| self.settings_anchor > focus);
         self.settings_focus = focused;
         if self
             .settings_focus
@@ -448,7 +490,7 @@ impl Navigation {
         {
             self.back_focused = true;
         }
-        self.settings_anchor = if self.back_focused {
+        self.settings_anchor = if self.back_focused || beyond {
             anchor
         } else {
             focused.unwrap_or(anchor)
@@ -531,12 +573,22 @@ impl Navigation {
             }
             Input::Back => self.back(),
             Input::Left => self.back_focused = true,
-            Input::Up | Input::Down if self.back_focused && !self.display_preview => {
+            Input::Up | Input::Down
+                if self.back_focused && !self.settings_rows.iter().any(|row| row.enabled) =>
+            {
                 self.settings_anchor = if matches!(input, Input::Up) {
                     self.settings_anchor.saturating_sub(1)
                 } else {
                     (self.settings_anchor + 1).min(self.settings_rows.len().saturating_sub(1))
                 };
+            }
+            Input::Up
+                if !self.back_focused
+                    && self
+                        .settings_focus
+                        .is_some_and(|focus| self.settings_anchor > focus) =>
+            {
+                self.settings_anchor -= 1;
             }
             Input::Right | Input::Up | Input::Down if !self.settings_locked => {
                 let focus = self.settings_focus.unwrap_or(self.settings_anchor);
@@ -547,6 +599,7 @@ impl Navigation {
                     .filter_map(|(index, row)| row.enabled.then_some(index));
                 let next = match input {
                     Input::Right => options.min_by_key(|&index| index.abs_diff(focus)),
+                    Input::Down if self.back_focused => options.next(),
                     Input::Up if !self.back_focused => {
                         options.take_while(|&index| index < focus).last()
                     }
@@ -555,6 +608,13 @@ impl Navigation {
                 };
                 if let Some(index) = next {
                     self.focus_settings_row(index);
+                } else if matches!(input, Input::Up) {
+                    self.back_focused = true;
+                    self.settings_anchor = 0;
+                } else if matches!(input, Input::Down) {
+                    // Shows what follows, even if nothing there can change.
+                    let last = self.settings_rows.len().saturating_sub(1);
+                    self.settings_anchor = (self.settings_anchor + 1).min(last);
                 }
             }
             _ => {}
@@ -746,6 +806,7 @@ impl Navigation {
             Input::Back => self.back(),
             Input::Left => self.back_focused = true,
             Input::Right => self.focus_control(input),
+            Input::Down if self.back_focused => self.focus_control(Input::Right),
             Input::Up | Input::Down if !self.back_focused => {
                 self.focus_control(input);
             }
@@ -1215,7 +1276,9 @@ pub(crate) fn view<'a>(
                     split.then(|| match (navigation.page, device.display_preview) {
                         (_, true) => "It goes back by itself if you don’t choose",
                         (Page::AudioOutput, _) => "Where sound plays",
-                        _ if navigation.picker.is_some() => "You get 15 seconds to keep a change",
+                        (Page::Detail(Category::Display), _) if navigation.picker.is_some() => {
+                            "You get 15 seconds to keep a change"
+                        }
                         _ => category.note(),
                     }),
                     navigation.back_focused,
@@ -1847,14 +1910,7 @@ fn detail_heading(
     show_title: bool,
 ) -> iced::widget::Column<'static, Message> {
     if !show_title {
-        let path = match category {
-            Category::Network => "Settings / Wi-Fi / Network",
-            Category::Bluetooth => "Settings / Bluetooth",
-            Category::Display => "Settings / Display",
-            Category::Audio => "Settings / Audio",
-            Category::Update => "Settings / Update",
-        };
-        menu_heading(path, None, metrics)
+        menu_heading(category.path(), None, metrics)
     } else {
         menu_heading("Settings", Some(category.label().into()), metrics)
     }
@@ -1924,9 +1980,6 @@ fn settings_detail<'a>(
                 } + metrics.section_gap)
             + u32::from(has_status) * (APP_ERROR_HEIGHT + metrics.section_gap),
     );
-    // A remote has no wheel, so say how it reaches rows that do nothing.
-    let hint = !device.display_preview && settings_height(rows, metrics) > budget as f32;
-    let room = budget.saturating_sub(u32::from(hint) * (HINT_HEIGHT + metrics.section_gap));
     let visit = navigation.settings_visit;
     let mut items = column![].spacing(metrics.row_gap).width(Fill);
     let mut group = None;
@@ -1959,21 +2012,9 @@ fn settings_detail<'a>(
     body = body.push(glide(
         items,
         settings_span(rows, navigation.settings_anchor, metrics),
-        room as f32,
+        budget as f32,
         visit,
     ));
-    if hint {
-        body = body.push(
-            container(
-                text("Focus Back, then ↑↓ to browse")
-                    .size(13)
-                    .color(MUTED)
-                    .wrapping(text::Wrapping::None),
-            )
-            .center_y(HINT_HEIGHT)
-            .clip(true),
-        );
-    }
     body.into()
 }
 
@@ -1997,8 +2038,6 @@ fn settings_control<'a>(
     }
 }
 
-const HINT_HEIGHT: u32 = 28;
-
 fn display_picker<'a>(
     navigation: &Navigation,
     picker: &Picker,
@@ -2008,7 +2047,11 @@ fn display_picker<'a>(
     has_status: bool,
 ) -> Element<'a, Message> {
     let title = card_label(&parent.label);
-    let header = menu_heading("Settings / Display", Some(title), metrics);
+    let category = match navigation.page {
+        Page::Detail(category) => category,
+        _ => Category::Display,
+    };
+    let header = menu_heading(category.path(), Some(title), metrics);
     let budget = picker_budget(available_height, metrics, has_status);
     let choices = &parent.choices;
     let anchor = choices
@@ -3007,9 +3050,10 @@ mod tests {
         nav.set_settings_rows(&rows, false, true);
         nav.select_settings(&stale);
         nav.input(Input::Down, &apps);
-        assert_eq!(nav.settings_anchor, 0);
-        assert!(nav.back_focused);
+        assert!(!nav.back_focused);
         assert_eq!(nav.take_settings_request(), None);
+        nav.input(Input::Up, &apps);
+        assert!(nav.back_focused);
         for input in [Input::Back, Input::Activate] {
             nav.input(input, &apps);
             assert_eq!(nav.take_settings_request().as_deref(), Some("revert"));
@@ -3085,19 +3129,23 @@ mod tests {
             (0..10).map(|index| settings_row(&index.to_string(), "Available networks", false)),
         );
         nav.set_settings_rows(&rows, false, false);
-        nav.input(Input::Right, &apps);
-        nav.input(Input::Left, &apps);
-        for _ in 0..5 {
+        for _ in 0..6 {
             nav.input(Input::Down, &apps);
         }
+        assert!(!nav.back_focused);
         assert_eq!(nav.settings_anchor, 5);
         rows.insert(1, settings_row("wired", "Connection", false));
         nav.set_settings_rows(&rows, false, false);
         assert_eq!(nav.settings_anchor, 6);
         assert_eq!(nav.take_settings_request(), None);
-        nav.input(Input::Right, &apps);
+        for _ in 0..6 {
+            nav.input(Input::Up, &apps);
+            assert!(!nav.back_focused);
+        }
         assert_eq!(nav.settings_anchor, 0);
-        assert!(!nav.back_focused);
+        nav.input(Input::Up, &apps);
+        assert!(nav.back_focused);
+        nav.input(Input::Down, &apps);
         nav.input(Input::Activate, &apps);
         assert_eq!(nav.take_settings_request().as_deref(), Some("scan"));
     }
@@ -3169,9 +3217,8 @@ mod tests {
         nav.input(Input::Left, &apps);
         assert_eq!(nav.focused(), Action::Back);
         nav.input(Input::Up, &apps);
-        nav.input(Input::Down, &apps);
         assert_eq!(nav.focused(), Action::Back);
-        nav.input(Input::Right, &apps);
+        nav.input(Input::Down, &apps);
         assert_eq!(nav.focused(), Action::Open(Category::Update));
         nav.input(Input::Left, &apps);
         nav.input(Input::Activate, &apps);

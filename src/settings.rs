@@ -1,7 +1,11 @@
 mod audio;
 mod bluetooth;
+mod default_apps;
 mod display;
+mod input;
+mod lock;
 mod network;
+pub(crate) mod niri;
 mod update;
 
 pub(crate) use display::{Preview, RevertError};
@@ -12,6 +16,9 @@ pub(crate) enum Page {
     Bluetooth,
     Display,
     AudioOutput,
+    Input,
+    DefaultApps,
+    Lock,
     Update,
 }
 
@@ -90,8 +97,19 @@ pub(crate) async fn rows(page: Page) -> Result<Vec<Row>, String> {
         Page::Bluetooth => bluetooth::rows().await,
         Page::Display => display::rows().await,
         Page::AudioOutput => audio::rows().await,
+        Page::Input => blocking(input::rows).await,
+        Page::DefaultApps => default_apps::rows().await,
+        Page::Lock => blocking(lock::rows).await,
         Page::Update => Ok(update_rows(None)),
     }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 pub(crate) fn update_rows(status: Option<&str>) -> Vec<Row> {
@@ -141,7 +159,15 @@ pub(crate) async fn act(page: Page, id: &str) -> Result<Outcome, ActionError> {
                 recovery: error.recovery,
             });
     }
+    let choice = id.to_owned();
     match page {
+        Page::Input => blocking(move || input::set(&choice))
+            .await
+            .map(|()| Outcome::Changed),
+        Page::DefaultApps => default_apps::set(id).await.map(|()| Outcome::Changed),
+        Page::Lock => blocking(move || lock::set(&choice))
+            .await
+            .map(|()| Outcome::Changed),
         Page::Network => network::act(id).await.map(|()| Outcome::Changed),
         Page::Bluetooth => bluetooth::act(id).await.map(|()| Outcome::Changed),
         Page::Display => unreachable!(),
@@ -150,6 +176,14 @@ pub(crate) async fn act(page: Page, id: &str) -> Result<Outcome, ActionError> {
         Page::Update => Err("Only update checks are available.".into()),
     }
     .map_err(ActionError::from)
+}
+
+/// Makes a kept display change last, where `tivi setup` made room for it.
+pub(crate) async fn keep(preview: Preview) -> Result<Outcome, ActionError> {
+    display::keep(preview)
+        .await
+        .map(|()| Outcome::Changed)
+        .map_err(ActionError::from)
 }
 
 pub(crate) async fn revert(preview: Preview) -> Result<(), RevertError> {

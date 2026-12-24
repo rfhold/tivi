@@ -54,7 +54,7 @@ just package
 sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 ```
 
-Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. In PC mode it also turns off the line that starts Noctalia, if there is one. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` reverses all of it.
+Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds two `include` lines to `niri/config.kdl`. In PC mode it also turns off the line that starts Noctalia, if there is one. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` reverses all of it.
 
 In PC mode, Home is the desktop: it lies behind your windows on every display and lists your apps, and nothing the bar already shows. On a workspace with no windows, the keyboard controls it. Otherwise, windows keep the keyboard, and you can still click whatever part of Home shows.
 
@@ -69,7 +69,7 @@ Mod+Space opens the launcher, and pressing it again closes it. `tivi open` does 
 | Ctrl+Enter | Bring it to this workspace | |
 | Ctrl+W | Close it | |
 
-The same actions are buttons along the bottom. Click an entry to open it, right-click to select it, and click outside the panel to close it. Settings pages open in their own window; `tivi network`, `bluetooth`, `display`, `audio`, `update`, and `power` open them directly. The [PC mode study](design/pc.html) shows where this is going; Tivi uses direction A.
+The same actions are buttons along the bottom. Click an entry to open it, right-click to select it, and click outside the panel to close it. Settings pages open in their own window; `tivi network`, `bluetooth`, `display`, `audio`, `input`, `default-apps`, `idle-times`, `update`, and `power` open them directly. The [PC mode study](design/pc.html) shows where this is going; Tivi uses direction A.
 
 Mod+V lists copied text: Enter copies an entry again and Ctrl+W removes it. The list holds the last 50 copies in memory until you log out, and leaves out anything a password manager marks as sensitive. It needs `wl-clipboard`.
 
@@ -82,6 +82,8 @@ sleep_after = 20
 ```
 
 If the lock screen ever fails to open, log in over SSH, find the session on `seat0` with `loginctl list-sessions`, and run `loginctl unlock-session` with its number.
+
+Settings covers the network, Bluetooth, displays, sound, keyboard, touchpad, mouse, default apps, and lock and sleep times. A display change goes back by itself after 15 seconds unless you keep it. Tivi saves what you choose in `niri/tivi-displays.kdl` and `niri/tivi-input.kdl`, next to your own Niri files, and never edits your settings in those. While a section such as `touchpad` is in Tivi's file, it replaces yours, starting from a copy of it. `tivi setup --undo` deletes both files.
 
 Mod+Shift+Q opens the power page and Mod+Shift+S opens settings. The launcher also finds Lock, Sleep, and Log Out. When an app wants administrator rights, Tivi asks for your password. The volume, microphone, brightness, and media keys work on the lock screen too.
 
@@ -106,6 +108,7 @@ volume_display = false
 | `idle_lock` | false | true | Tivi locks the screen when idle and before sleep |
 | `admin_prompts` | false | true | Tivi asks for the password when an app wants administrator rights |
 | `clipboard_history` | false | true | Tivi remembers copied text until logout |
+| `desktop_settings` | false | true | Settings includes input, default apps, and lock and sleep times |
 
 Only one desktop shell can run at a time. `tivi setup pc` keeps Noctalia from starting, and `tivi setup --undo` lets it start again. Log out and in after either one. Turn off any other shell yourself.
 

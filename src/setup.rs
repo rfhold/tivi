@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use std::{fs, io, process};
 
 use crate::config;
+use crate::settings::niri::{DISPLAYS, HEADER, INPUT};
 
 const INCLUDE: &str = "include \"./tivi.kdl\"";
+/// First, since Niri uses the first entry for a display.
+const DISPLAYS_INCLUDE: &str = "include \"./tivi-displays.kdl\"";
 const HTPC: &str = include_str!("../config/niri-htpc.kdl");
 const PC: &str = include_str!("../config/niri-pc.kdl");
 /// Noctalia does the same jobs, and only one shell can do them at a time.
@@ -75,7 +78,7 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
     let shelled = shell(&current, pc);
     let without: String = shelled
         .split_inclusive('\n')
-        .filter(|line| line.trim() != INCLUDE)
+        .filter(|line| ![INCLUDE, DISPLAYS_INCLUDE].contains(&line.trim()))
         .collect();
     if let Some(mode) = mode {
         // Someone's own flags outlive a second run with the same mode.
@@ -85,21 +88,31 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
         }
         let snippet = if mode == "pc" { PC } else { HTPC };
         wanted.push((rules, Some(snippet.into())));
-        let included = if without != shelled {
+        for name in [DISPLAYS, INPUT] {
+            let path = home.join("niri").join(name);
+            if read(&path)?.is_none() {
+                wanted.push((path, Some(HEADER.into())));
+            }
+        }
+        let has = |include| shelled.lines().any(|line| line.trim() == include);
+        let included = if has(INCLUDE) && has(DISPLAYS_INCLUDE) {
             shelled
         } else {
-            let gap = if shelled.is_empty() || shelled.ends_with('\n') {
+            let gap = if without.is_empty() || without.ends_with('\n') {
                 ""
             } else {
                 "\n"
             };
             // Last, so that its key bindings win.
-            format!("{shelled}{gap}{INCLUDE}\n")
+            format!("{DISPLAYS_INCLUDE}\n{without}{gap}{INCLUDE}\n")
         };
         wanted.push((niri, Some(included)));
     } else {
         wanted.push((niri, Some(without)));
         wanted.push((rules, None));
+        for name in [DISPLAYS, INPUT] {
+            wanted.push((home.join("niri").join(name), None));
+        }
         wanted.push((config, None));
     }
     let mut changes = Vec::new();
@@ -279,11 +292,15 @@ mod tests {
         let home = Home::new("undo", "input {\n}\n");
         home.set(Some("pc"));
         let niri = home.get("niri/config.kdl").unwrap();
-        assert_eq!(niri, format!("input {{\n}}\n{INCLUDE}\n"));
+        assert_eq!(
+            niri,
+            format!("{DISPLAYS_INCLUDE}\ninput {{\n}}\n{INCLUDE}\n")
+        );
         assert!(plan(&home.0, Some("pc")).unwrap().is_empty());
         home.set(None);
         assert_eq!(home.get("niri/config.kdl").unwrap(), "input {\n}\n");
         assert_eq!(home.get("niri/tivi.kdl"), None);
+        assert_eq!(home.get("niri/tivi-input.kdl"), None);
         assert_eq!(home.get("tivi/config.toml"), None);
     }
 
@@ -325,6 +342,9 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         home.set(Some("htpc"));
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert_eq!(fs::read_to_string(&real).unwrap(), format!("{INCLUDE}\n"));
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            format!("{DISPLAYS_INCLUDE}\n{INCLUDE}\n")
+        );
     }
 }

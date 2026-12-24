@@ -210,6 +210,9 @@ fn page(word: &str) -> Option<Action> {
         "display" => Action::Open(Category::Display),
         "audio" => Action::Open(Category::Audio),
         "update" => Action::Open(Category::Update),
+        "input" => Action::Open(Category::Input),
+        "default-apps" => Action::Open(Category::DefaultApps),
+        "idle-times" => Action::Open(Category::Lock),
         "power" => Action::Power,
         "settings" => Action::Settings,
         _ => return None,
@@ -806,6 +809,10 @@ impl Tivi {
             || self.settings_busy
             || self.settings_poll.is_some()
             || page == settings::Page::Update
+            // Only Tivi changes these often, and reading them takes a while.
+            || (page == settings::Page::DefaultApps
+                && !self.settings_rows.is_empty()
+                && !self.settings_waiting_refresh)
         {
             return Task::none();
         }
@@ -850,10 +857,16 @@ impl Tivi {
                 return self.revert_display();
             }
             if id == "keep" {
-                self.display_preview = None;
+                let Some((preview, _)) = self.display_preview.take() else {
+                    return Task::none();
+                };
                 self.settings_rows.clear();
+                self.settings_busy = true;
                 self.settings_waiting_refresh = true;
-                return self.refresh_settings();
+                self.sync_settings_navigation();
+                return Task::perform(settings::keep(preview), move |result| {
+                    Message::SettingsFinished(page, result)
+                });
             }
             return Task::none();
         }

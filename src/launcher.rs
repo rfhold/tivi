@@ -36,11 +36,14 @@ const SCROLL_ROW: f32 = 40.0;
 
 /// Pages that open in a window of their own, with the word `tivi` takes, and
 /// what else can be done from here.
-const PAGES: [(&str, &str, &str); 9] = [
+const PAGES: [(&str, &str, &str); 12] = [
     ("Wi-Fi / Network", "Settings", "network"),
     ("Bluetooth", "Settings", "bluetooth"),
     ("Display", "Settings", "display"),
     ("Audio", "Settings", "audio"),
+    ("Keyboard, Touchpad & Mouse", "Settings", "input"),
+    ("Default Apps", "Settings", "default-apps"),
+    ("Lock & Sleep Times", "Settings", "idle-times"),
     ("Update", "Settings", "update"),
     ("Power", "Sleep, restart, shut down", "power"),
     ("Lock", "Session", LOCK),
@@ -660,7 +663,9 @@ fn page_icon(page: usize) -> &'static [u8] {
         "display" => include_bytes!("icons/display.svg"),
         "audio" => include_bytes!("icons/audio.svg"),
         "update" => include_bytes!("icons/update.svg"),
-        LOCK => include_bytes!("icons/lock.svg"),
+        "input" => include_bytes!("icons/input.svg"),
+        "default-apps" => include_bytes!("icons/apps.svg"),
+        LOCK | "idle-times" => include_bytes!("icons/lock.svg"),
         SLEEP => include_bytes!("icons/sleep.svg"),
         LOG_OUT => include_bytes!("icons/log-out.svg"),
         _ => include_bytes!("icons/power.svg"),

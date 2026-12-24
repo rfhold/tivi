@@ -1,6 +1,6 @@
 [package]
 name = "tivi"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
@@ -11,6 +11,7 @@ iced = { version = "0.14", default-features = false, features = ["advanced", "im
 iced_layershell = { version = "0.19", default-features = false }
 iced_sessionlock = { version = "0.19", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
+kdl = "4.7"
 libc = "0.2"
 resvg = { version = "0.45", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -19,6 +20,7 @@ smithay-client-toolkit = { version = "0.20", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+toml_edit = "0.25"
 # The drivers iced draws with.
 wgpu = { version = "27", default-features = false, features = ["vulkan", "wgsl"] }
 zbus = { version = "6.5", default-features = false, features = ["proxy", "service", "tokio"] }

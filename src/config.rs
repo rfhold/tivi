@@ -36,6 +36,8 @@ pub(crate) struct Flags {
     pub(crate) admin_prompts: bool,
     /// Copied text can be found again until logout.
     pub(crate) clipboard_history: bool,
+    /// Settings has the pages a desktop needs, such as input and default apps.
+    pub(crate) desktop_settings: bool,
 }
 
 /// Minutes without input; 0 is never.
@@ -70,6 +72,7 @@ impl Mode {
                 idle_lock: false,
                 admin_prompts: false,
                 clipboard_history: false,
+                desktop_settings: false,
             },
             Self::Pc => Flags {
                 fullscreen_home: false,
@@ -82,6 +85,7 @@ impl Mode {
                 idle_lock: true,
                 admin_prompts: true,
                 clipboard_history: true,
+                desktop_settings: true,
             },
         }
     }
@@ -111,6 +115,7 @@ struct Overrides {
     idle_lock: Option<bool>,
     admin_prompts: Option<bool>,
     clipboard_history: Option<bool>,
+    desktop_settings: Option<bool>,
 }
 
 fn parse(contents: &str) -> Result<(Flags, Idle), toml::de::Error> {
@@ -127,6 +132,7 @@ fn parse(contents: &str) -> Result<(Flags, Idle), toml::de::Error> {
         idle_lock: flags.idle_lock.unwrap_or(preset.idle_lock),
         admin_prompts: flags.admin_prompts.unwrap_or(preset.admin_prompts),
         clipboard_history: flags.clipboard_history.unwrap_or(preset.clipboard_history),
+        desktop_settings: flags.desktop_settings.unwrap_or(preset.desktop_settings),
     };
     Ok((flags, idle))
 }
@@ -138,6 +144,18 @@ pub(crate) fn flags() -> Flags {
 
 pub(crate) fn idle() -> Idle {
     settings().1
+}
+
+/// As the file has it now, for the page that changes it.
+pub(crate) fn saved_idle() -> Result<Idle, String> {
+    let path = file(&config_home().ok_or("HOME is not set")?);
+    match std::fs::read_to_string(&path) {
+        Ok(contents) => parse(&contents)
+            .map(|(_, idle)| idle)
+            .map_err(|error| format!("Could not read Tivi’s settings: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Idle::default()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 fn settings() -> (Flags, Idle) {

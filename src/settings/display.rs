@@ -7,6 +7,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use kdl::{KdlEntry, KdlNode};
+
+use super::niri::{self as saved, Config};
 use super::{Choice, Row};
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -38,7 +41,61 @@ struct Identity {
 
 #[derive(Debug, Deserialize)]
 struct Logical {
+    #[serde(flatten)]
+    at: Place,
+    width: i32,
+    height: i32,
     scale: f64,
+    transform: Turn,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+struct Place {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+enum Turn {
+    Normal,
+    #[serde(rename = "90")]
+    Left,
+    #[serde(rename = "180")]
+    Over,
+    #[serde(rename = "270")]
+    Right,
+    Flipped,
+    Flipped90,
+    Flipped180,
+    Flipped270,
+}
+
+impl Turn {
+    const OFFERED: [Self; 4] = [Self::Normal, Self::Right, Self::Over, Self::Left];
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Left => "90",
+            Self::Over => "180",
+            Self::Right => "270",
+            Self::Flipped => "flipped",
+            Self::Flipped90 => "flipped-90",
+            Self::Flipped180 => "flipped-180",
+            Self::Flipped270 => "flipped-270",
+        }
+    }
+
+    /// Niri turns the picture counter-clockwise.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "None",
+            Self::Left => "Quarter turn left",
+            Self::Over => "Upside down",
+            Self::Right => "Quarter turn right",
+            _ => "Mirrored",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -85,6 +142,8 @@ impl Mode {
 enum Change {
     Mode { original: Mode, target: Mode },
     Scale { original: f64, target: f64 },
+    Turn { original: Turn, target: Turn },
+    Place { original: Place, target: Place },
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +188,15 @@ impl Change {
             Self::Mode { .. } if output.is_custom_mode => Seen::Other,
             Self::Mode { original, target } => compare(output.advertised_mode(), original, target),
             Self::Scale { original, target } => compare(output.scale(), original, target),
+            Self::Turn { original, target } => {
+                let turn = output.logical.as_ref().map(|logical| logical.transform);
+                compare(turn, original, target)
+            }
+            Self::Place { original, target } => compare(
+                output.logical.as_ref().map(|logical| logical.at),
+                original,
+                target,
+            ),
         }
     }
 
@@ -138,7 +206,7 @@ impl Change {
                 Self::Mode { original, .. } => {
                     !output.is_custom_mode && output.modes.contains(&original)
                 }
-                Self::Scale { .. } => true,
+                Self::Scale { .. } | Self::Turn { .. } | Self::Place { .. } => true,
             }
     }
 
@@ -151,6 +219,19 @@ impl Change {
                 "scale",
                 (if restore { original } else { target }).to_string(),
             ),
+            Self::Turn { original, target } => (
+                "transform",
+                (if restore { original } else { target })
+                    .argument()
+                    .to_owned(),
+            ),
+            Self::Place { original, target } => {
+                let place = if restore { original } else { target };
+                let (x, y) = (place.x.to_string(), place.y.to_string());
+                return niri(&["output", output, "position", "set", "--", &x, &y])
+                    .await
+                    .map(|_| ());
+            }
         };
         niri(&["output", output, action, &argument])
             .await
@@ -215,7 +296,90 @@ impl Output {
         modes.into_iter()
     }
 
-    fn choices(&self, control: Control) -> Vec<(Choice, Change)> {
+    /// Where this display would go beside another, touching and centred.
+    fn beside<'a>(&'a self, outputs: &'a Outputs) -> impl Iterator<Item = (String, Place)> + 'a {
+        let me = self.logical.as_ref();
+        outputs
+            .values()
+            .filter(|other| other.name != self.name)
+            .filter_map(move |other| Some((other, other.logical.as_ref()?, me?)))
+            .flat_map(|(other, there, me)| {
+                let x = there.at.x + (there.width - me.width) / 2;
+                let y = there.at.y + (there.height - me.height) / 2;
+                [
+                    ("Left of", there.at.x - me.width, y),
+                    ("Right of", there.at.x + there.width, y),
+                    ("Above", x, there.at.y - me.height),
+                    ("Below", x, there.at.y + there.height),
+                ]
+                .map(|(side, x, y)| (format!("{side} {}", other.title()), Place { x, y }))
+            })
+    }
+
+    /// What a person would call it.
+    fn title(&self) -> String {
+        if self.built_in() {
+            "Built-in display".into()
+        } else if self.identity.model == "Unknown" {
+            self.name.clone()
+        } else {
+            self.identity.model.clone()
+        }
+    }
+
+    fn built_in(&self) -> bool {
+        ["eDP", "LVDS", "DSI"]
+            .iter()
+            .any(|kind| self.name.starts_with(kind))
+    }
+
+    /// Connectors change between logins, so the display itself is named.
+    fn saved_name(&self) -> String {
+        let Identity {
+            make,
+            model,
+            serial,
+        } = &self.identity;
+        if make == "Unknown" && model == "Unknown" && serial.is_none() {
+            return self.name.clone();
+        }
+        format!("{make} {model} {}", serial.as_deref().unwrap_or("Unknown"))
+    }
+
+    /// Its whole entry for Niri's configuration, starting from the one in use.
+    fn entry(&self, old: Option<&KdlNode>, place: bool) -> KdlNode {
+        let mut entry = KdlNode::new("output");
+        entry.push(self.saved_name());
+        if let Some(children) = old.and_then(KdlNode::children) {
+            entry.set_children(children.clone());
+        }
+        let one = |value: KdlEntry| Some(vec![value]);
+        if let Some(mode) = self.advertised_mode() {
+            saved::set(&mut entry, "mode", one(mode.argument().into()));
+        }
+        if let Some(logical) = &self.logical {
+            saved::set(&mut entry, "scale", one(logical.scale.into()));
+            saved::set(
+                &mut entry,
+                "transform",
+                one(logical.transform.argument().into()),
+            );
+            if place {
+                let Place { x, y } = logical.at;
+                saved::set(
+                    &mut entry,
+                    "position",
+                    Some(vec![
+                        KdlEntry::new_prop("x", i64::from(x)),
+                        KdlEntry::new_prop("y", i64::from(y)),
+                    ]),
+                );
+            }
+        }
+        entry
+    }
+
+    fn choices(&self, control: Control, outputs: &Outputs) -> Vec<(Choice, Change)> {
         let mode = self.mode();
         let scale = self.scale();
         let choice = |label: String, current, change| {
@@ -249,6 +413,39 @@ impl Output {
                     self.refresh_rates(original).map(mode_choice).collect()
                 }
             }
+            Control::Turn => {
+                let Some(original) = self.logical.as_ref().map(|logical| logical.transform) else {
+                    return Vec::new();
+                };
+                let mut turns = Turn::OFFERED.to_vec();
+                if !turns.contains(&original) {
+                    turns.insert(0, original);
+                }
+                turns
+                    .into_iter()
+                    .map(|target| {
+                        choice(
+                            target.label().into(),
+                            original == target,
+                            Change::Turn { original, target },
+                        )
+                    })
+                    .collect()
+            }
+            Control::Place => {
+                let Some(original) = self.logical.as_ref().map(|logical| logical.at) else {
+                    return Vec::new();
+                };
+                self.beside(outputs)
+                    .map(|(label, target)| {
+                        choice(
+                            label,
+                            original == target,
+                            Change::Place { original, target },
+                        )
+                    })
+                    .collect()
+            }
             Control::Scale => {
                 let Some(original) = scale else {
                     return Vec::new();
@@ -272,7 +469,7 @@ impl Output {
         }
     }
 
-    fn controls(&self, distinguish: bool) -> [Row; 3] {
+    fn controls(&self, distinguish: bool, outputs: &Outputs) -> [Row; 5] {
         Control::ALL.map(|control| {
             let (group, label, value) = match control {
                 Control::Resolution => (
@@ -290,14 +487,30 @@ impl Output {
                     "Interface scale",
                     self.scale().map(scale_label),
                 ),
+                Control::Turn => (
+                    "Output mode",
+                    "Rotation",
+                    self.logical
+                        .as_ref()
+                        .map(|logical| logical.transform.label().to_owned()),
+                ),
+                Control::Place => (
+                    "Output mode",
+                    "Position",
+                    self.logical.as_ref().map(|logical| {
+                        self.beside(outputs)
+                            .find(|(_, place)| *place == logical.at)
+                            .map_or_else(|| "Custom".to_owned(), |(label, _)| label)
+                    }),
+                ),
             };
             let label = if distinguish {
-                format!("{label} ({})", self.name)
+                format!("{label} ({})", self.title())
             } else {
                 label.to_owned()
             };
             let choices: Vec<_> = self
-                .choices(control)
+                .choices(control, outputs)
                 .into_iter()
                 .map(|(choice, _)| choice)
                 .collect();
@@ -321,17 +534,27 @@ fn scale_label(scale: f64) -> String {
 enum Control {
     Resolution,
     Refresh,
+    Turn,
+    Place,
     Scale,
 }
 
 impl Control {
-    const ALL: [Self; 3] = [Self::Resolution, Self::Refresh, Self::Scale];
+    const ALL: [Self; 5] = [
+        Self::Resolution,
+        Self::Refresh,
+        Self::Turn,
+        Self::Place,
+        Self::Scale,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Self::Resolution => "resolution",
             Self::Refresh => "refresh",
             Self::Scale => "scale",
+            Self::Turn => "turn",
+            Self::Place => "place",
         }
     }
 
@@ -339,7 +562,7 @@ impl Control {
         match self {
             Self::Resolution => mode.resolution_label(),
             Self::Refresh => mode.refresh_label(),
-            Self::Scale => unreachable!(),
+            Self::Scale | Self::Turn | Self::Place => unreachable!(),
         }
     }
 }
@@ -352,19 +575,26 @@ pub(super) async fn rows() -> Result<Vec<Row>, String> {
     let mut modes = Vec::new();
     let mut scales = Vec::new();
     for output in outputs.values() {
-        let [resolution, refresh, scale] = output.controls(outputs.len() > 1);
+        let [resolution, refresh, turn, place, scale] =
+            output.controls(outputs.len() > 1, &outputs);
         modes.push(Row::new(
             format!("output:{}", output.name),
             "Output mode",
             "Output",
             if output.active() {
-                output.name.clone()
+                output.title()
             } else {
-                format!("{} (inactive)", output.name)
+                format!("{} (off)", output.title())
             },
             false,
         ));
-        modes.extend([resolution, refresh]);
+        if !output.active() {
+            continue;
+        }
+        modes.extend([resolution, refresh, turn]);
+        if !place.choices.is_empty() {
+            modes.push(place);
+        }
         scales.push(scale);
     }
     modes.extend(scales);
@@ -375,7 +605,7 @@ fn select_preview(outputs: &Outputs, id: &str) -> Option<Preview> {
     outputs.values().find_map(|output| {
         Control::ALL
             .into_iter()
-            .flat_map(|control| output.choices(control))
+            .flat_map(|control| output.choices(control, outputs))
             .find(|(choice, _)| !choice.current && choice.id == id)
             .map(|(_, change)| Preview {
                 output: output.name.clone(),
@@ -426,6 +656,37 @@ pub(super) async fn preview(id: &str) -> Result<Preview, PreviewError> {
             Err(PreviewError { message, recovery })
         }
     }
+}
+
+pub(super) async fn keep(preview: Preview) -> Result<(), String> {
+    let outputs = query_outputs().await?;
+    super::blocking(move || {
+        let config = Config::load()?;
+        if !config.saves(saved::DISPLAYS) {
+            return Ok(());
+        }
+        let output = preview
+            .output(&outputs)
+            .ok_or("This display is gone, so the change was not saved.")?;
+        let active = outputs.values().filter(|output| output.active()).count();
+        save(&config, output, active > 1)?;
+        // Niri keeps other displays where they were only if they say so too.
+        if matches!(preview.change, Change::Place { .. }) {
+            for other in outputs.values() {
+                if other.active() && other.name != output.name {
+                    save(&Config::load()?, other, true)?;
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn save(config: &Config, output: &Output, place: bool) -> Result<(), String> {
+    let name = output.saved_name();
+    let names = [output.name.as_str(), name.as_str()];
+    config.save_output(&names, output.entry(config.output(&names), place))
 }
 
 pub(super) async fn revert(preview: Preview) -> Result<(), RevertError> {
@@ -617,7 +878,7 @@ mod tests {
                 refresh_rate: 0,
             },
         ]);
-        let [resolution, refresh, scale] = output.controls(false);
+        let [resolution, refresh, .., scale] = output.controls(false, &Outputs::new());
         assert_eq!(resolution.value, "3840 × 2160");
         assert_eq!(refresh.value, "60 Hz");
         assert_eq!(scale.value, "200%");
@@ -683,7 +944,7 @@ mod tests {
         let mut outputs = fixture_at(0);
         for (current_rate, target) in [(60000, 3), (59970, 2), (23976, 2)] {
             outputs.get_mut("HDMI-A-1").unwrap().modes[0].refresh_rate = current_rate;
-            let [resolution, _, _] = outputs["HDMI-A-1"].controls(false);
+            let [resolution, _, .., _] = outputs["HDMI-A-1"].controls(false, &Outputs::new());
             let id = &resolution.choices[1].id;
             assert_eq!(
                 select_preview(&outputs, id).unwrap().change,
@@ -705,7 +966,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .scale = 1.6;
-        let [_, _, scale] = outputs["HDMI-A-1"].controls(false);
+        let [_, _, .., scale] = outputs["HDMI-A-1"].controls(false, &Outputs::new());
         assert_eq!(scale.choices.len(), SCALES.len() + 1);
         assert_eq!(scale.value, "160%");
         let current = &scale.choices[3];
@@ -726,17 +987,55 @@ mod tests {
     }
 
     #[test]
+    fn a_display_goes_beside_another_and_is_saved_by_name() {
+        let mut outputs = fixture_at(0);
+        let other = FIXTURE
+            .replace("HDMI-A-1", "eDP-1")
+            .replace("\"x\":0", "\"x\":1920")
+            .replace(
+                "\"width\":1920,\"height\":1080,\"scale\"",
+                "\"width\":1000,\"height\":600,\"scale\"",
+            );
+        outputs.extend(parse_outputs(other.as_bytes()).unwrap());
+        let laptop = &outputs["eDP-1"];
+        let choices = laptop.choices(Control::Place, &outputs);
+        let places: Vec<_> = choices
+            .iter()
+            .map(|(choice, change)| match change {
+                Change::Place { target, .. } => (choice.label.as_str(), target.x, target.y),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("Left of TV", -1000, 240),
+                ("Right of TV", 1920, 240),
+                ("Above TV", 460, -600),
+                ("Below TV", 460, 1080),
+            ]
+        );
+        let entry = laptop.entry(None, true).to_string();
+        assert!(entry.contains("\"Example TV Unknown\""), "{entry}");
+        assert!(entry.contains("position x=1920 y=0"), "{entry}");
+        assert!(entry.contains("mode \"3840x2160@60.000\""), "{entry}");
+        assert!(!laptop.entry(None, false).to_string().contains("position"));
+    }
+
+    #[test]
     fn keeps_parent_rows_stable_as_the_current_values_change() {
         let mut outputs = fixture_at(0);
-        let rows = outputs["HDMI-A-1"].controls(false);
+        let rows = outputs["HDMI-A-1"].controls(false, &Outputs::new());
         let output = outputs.get_mut("HDMI-A-1").unwrap();
         output.current_mode = Some(2);
         output.logical.as_mut().unwrap().scale = 1.25;
-        let updated = output.controls(true);
+        let updated = output.controls(true, &Outputs::new());
         for (before, after) in rows.iter().zip(&updated) {
             assert_eq!(before.id, after.id);
-            assert_ne!(before.value, after.value);
             assert_ne!(before.label, after.label);
+        }
+        for changed in [0, 1, 4] {
+            assert_ne!(rows[changed].value, updated[changed].value);
         }
         assert_eq!(
             choice_labels(&updated[1]),
@@ -758,8 +1057,8 @@ mod tests {
         let mut outputs = fixture_at(0);
         let other = FIXTURE.replace("HDMI-A-1", "DP-1");
         outputs.extend(parse_outputs(other.as_bytes()).unwrap());
-        let [resolution, _, _] = outputs["HDMI-A-1"].controls(true);
-        let [other_resolution, _, _] = outputs["DP-1"].controls(true);
+        let [resolution, _, .., _] = outputs["HDMI-A-1"].controls(true, &Outputs::new());
+        let [other_resolution, _, .., _] = outputs["DP-1"].controls(true, &Outputs::new());
         assert_ne!(resolution.id, other_resolution.id);
         let id = &resolution.choices[1].id;
         assert_ne!(id, &other_resolution.choices[1].id);
@@ -772,7 +1071,7 @@ mod tests {
     fn reports_invalid_active_mode_as_unavailable_and_rejects_unsafe_names() {
         let bad_index = FIXTURE.replace("\"current_mode\": 0", "\"current_mode\": 42");
         let outputs = parse_outputs(bad_index.as_bytes()).unwrap();
-        let [resolution, refresh, _] = outputs["HDMI-A-1"].controls(false);
+        let [resolution, refresh, .., _] = outputs["HDMI-A-1"].controls(false, &Outputs::new());
         assert_eq!(resolution.value, "Unavailable");
         assert!(!resolution.enabled);
         assert!(!refresh.enabled);
@@ -805,7 +1104,7 @@ mod tests {
             "\"current_mode\": 0, \"is_custom_mode\": true",
         );
         let outputs = parse_outputs(fixture.as_bytes()).unwrap();
-        let [resolution, refresh, scale] = outputs["HDMI-A-1"].controls(false);
+        let [resolution, refresh, .., scale] = outputs["HDMI-A-1"].controls(false, &Outputs::new());
         assert_eq!(resolution.value, "3840 × 2160");
         assert!(!resolution.enabled);
         assert!(!refresh.enabled);
@@ -822,7 +1121,7 @@ mod tests {
 
     fn refresh_preview() -> Preview {
         let outputs = fixture_at(0);
-        let id = &outputs["HDMI-A-1"].controls(false)[1].choices[0].id;
+        let id = &outputs["HDMI-A-1"].controls(false, &Outputs::new())[1].choices[0].id;
         select_preview(&outputs, id).unwrap()
     }
 
@@ -832,7 +1131,9 @@ mod tests {
         let output = outputs.get_mut("HDMI-A-1").unwrap();
         let model = "TV: \"historic\" \\ \n\u{0000}é";
         output.identity.model = model.into();
-        let id = output.controls(false)[0].choices[1].id.clone();
+        let id = output.controls(false, &Outputs::new())[0].choices[1]
+            .id
+            .clone();
         let prefixed = format!("visit:{id}");
         let (_, id) = prefixed.split_once(':').unwrap();
         assert_eq!(
