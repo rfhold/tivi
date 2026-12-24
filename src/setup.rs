@@ -10,6 +10,9 @@ use crate::config;
 const INCLUDE: &str = "include \"./tivi.kdl\"";
 const HTPC: &str = include_str!("../config/niri-htpc.kdl");
 const PC: &str = include_str!("../config/niri-pc.kdl");
+/// Noctalia does the same jobs, and only one shell can do them at a time.
+const NOCTALIA: &str = "spawn-at-startup \"noctalia\"";
+const NOCTALIA_OFF: &str = "// Off while Tivi runs the desktop: spawn-at-startup \"noctalia\"";
 const USAGE: &str = "usage: tivi setup htpc|pc [--yes]\n       tivi setup --undo [--yes]";
 
 /// A file's new contents, or `None` to remove it.
@@ -63,7 +66,14 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
         )
     })?;
     let mut wanted = Vec::new();
-    let without: String = current
+    let pc = mode == Some("pc");
+    for path in configs(&niri)? {
+        if let Some(contents) = read(&path)? {
+            wanted.push((path, Some(shell(&contents, pc))));
+        }
+    }
+    let shelled = shell(&current, pc);
+    let without: String = shelled
         .split_inclusive('\n')
         .filter(|line| line.trim() != INCLUDE)
         .collect();
@@ -75,15 +85,18 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
         }
         let snippet = if mode == "pc" { PC } else { HTPC };
         wanted.push((rules, Some(snippet.into())));
-        if without == current {
-            let gap = if current.is_empty() || current.ends_with('\n') {
+        let included = if without != shelled {
+            shelled
+        } else {
+            let gap = if shelled.is_empty() || shelled.ends_with('\n') {
                 ""
             } else {
                 "\n"
             };
             // Last, so that its key bindings win.
-            wanted.push((niri, Some(format!("{current}{gap}{INCLUDE}\n"))));
-        }
+            format!("{shelled}{gap}{INCLUDE}\n")
+        };
+        wanted.push((niri, Some(included)));
     } else {
         wanted.push((niri, Some(without)));
         wanted.push((rules, None));
@@ -96,6 +109,49 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
         }
     }
     Ok(changes)
+}
+
+/// The files beside Niri's main config and one folder down, which it may
+/// include.
+fn configs(niri: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut folders = vec![(niri.parent().unwrap_or(niri).to_owned(), true)];
+    while let Some((folder, deeper)) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                if deeper {
+                    folders.push((path, false));
+                }
+            } else if path.extension().is_some_and(|kind| kind == "kdl")
+                && path != niri
+                && path != niri.with_file_name("tivi.kdl")
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Keeps Noctalia from starting, or lets it start again.
+fn shell(contents: &str, off: bool) -> String {
+    let (from, to) = if off {
+        (NOCTALIA, NOCTALIA_OFF)
+    } else {
+        (NOCTALIA_OFF, NOCTALIA)
+    };
+    contents
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.trim() == from {
+                line.replace(from, to)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect()
 }
 
 fn read(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
@@ -229,6 +285,23 @@ mod tests {
         assert_eq!(home.get("niri/config.kdl").unwrap(), "input {\n}\n");
         assert_eq!(home.get("niri/tivi.kdl"), None);
         assert_eq!(home.get("tivi/config.toml"), None);
+    }
+
+    #[test]
+    fn noctalia_stops_starting_until_undo() {
+        let home = Home::new("noctalia", "include \"./cfg/start.kdl\"\n");
+        let start = "// apps\n    spawn-at-startup \"noctalia\"\nspawn-at-startup \"other\"\n";
+        fs::create_dir_all(home.0.join("niri/cfg")).unwrap();
+        fs::write(home.0.join("niri/cfg/start.kdl"), start).unwrap();
+        home.set(Some("pc"));
+        let off = home.get("niri/cfg/start.kdl").unwrap();
+        assert_eq!(
+            off,
+            format!("// apps\n    {NOCTALIA_OFF}\nspawn-at-startup \"other\"\n")
+        );
+        assert!(plan(&home.0, Some("pc")).unwrap().is_empty());
+        home.set(None);
+        assert_eq!(home.get("niri/cfg/start.kdl").unwrap(), start);
     }
 
     #[test]

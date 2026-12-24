@@ -54,7 +54,7 @@ just package
 sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 ```
 
-Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` removes all three.
+Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. In PC mode it also turns off the line that starts Noctalia, if there is one. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` reverses all of it.
 
 In PC mode, Home is the desktop: it lies behind your windows on every display and lists your apps, and nothing the bar already shows. On a workspace with no windows, the keyboard controls it. Otherwise, windows keep the keyboard, and you can still click whatever part of Home shows.
 
@@ -107,17 +107,7 @@ volume_display = false
 | `admin_prompts` | false | true | Tivi asks for the password when an app wants administrator rights |
 | `clipboard_history` | false | true | Tivi remembers copied text until logout |
 
-Another desktop shell must give up its own bar, notifications, volume display, and wallpaper first. For Noctalia:
-
-```bash
-noctalia msg config-set bar.default.enabled false
-noctalia msg config-set notification.enable_daemon false
-noctalia msg config-set osd.kinds.volume false
-noctalia msg config-set osd.kinds.volume_output false
-noctalia msg config-set wallpaper.enabled false
-```
-
-Set them to `true` to go back. Tivi does not replace the lock screen, admin prompts, or media and brightness keys yet.
+Only one desktop shell can run at a time. `tivi setup pc` keeps Noctalia from starting, and `tivi setup --undo` lets it start again. Log out and in after either one. Turn off any other shell yourself.
 
 ## Publish
 
