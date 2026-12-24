@@ -19,13 +19,15 @@ pub(crate) mod app_art;
 const BACKGROUND: Color = Color::BLACK;
 const PLATE: Color = Color::from_rgb8(17, 17, 20);
 const HOVER_SURFACE: Color = Color::from_rgb8(23, 24, 27);
+/// Panels on the desktop.
+pub(crate) const PANEL: Color = Color::from_rgb8(9, 9, 11);
 pub(crate) const HAIRLINE: Color = Color::from_rgb8(28, 29, 32);
 pub(crate) const TEXT: Color = Color::from_rgb8(196, 199, 205);
 pub(crate) const FOCUS_TEXT: Color = Color::from_rgb8(241, 243, 247);
 pub(crate) const MUTED: Color = Color::from_rgb8(149, 153, 162);
 pub(crate) const INACTIVE: Color = Color::from_rgb8(121, 125, 133);
 /// Warm marks where the person is, cool what the system reports.
-const YOU: Color = Color::from_rgb8(250, 245, 235);
+pub(crate) const YOU: Color = Color::from_rgb8(250, 245, 235);
 pub(crate) const SYSTEM: Color = Color::from_rgb8(179, 199, 230);
 pub(crate) const FAILED: Color = Color::from_rgb8(255, 122, 105);
 
@@ -274,6 +276,8 @@ struct Picker {
 #[derive(Debug, Clone)]
 pub(crate) struct Navigation {
     page: Page,
+    /// The bar has the rest, so Home is only its apps.
+    apps_only: bool,
     focus: usize,
     back_focused: bool,
     apps_focused: bool,
@@ -297,6 +301,7 @@ impl Default for Navigation {
     fn default() -> Self {
         Self {
             page: Page::Home,
+            apps_only: false,
             focus: 0,
             back_focused: false,
             apps_focused: false,
@@ -319,6 +324,13 @@ impl Default for Navigation {
 }
 
 impl Navigation {
+    pub(crate) fn apps_only() -> Self {
+        Self {
+            apps_only: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn go_home(&mut self) {
         self.move_to(Page::Home, Action::Settings);
         self.app_focus = None;
@@ -758,6 +770,16 @@ impl Navigation {
     }
 
     fn home_input(&mut self, input: Input, apps: &Apps) -> Option<AppRequest> {
+        if self.apps_only
+            && match input {
+                Input::Back | Input::NextGroup | Input::PreviousGroup => true,
+                Input::Up => self.app_index() == 0,
+                _ => apps.registered.is_empty(),
+            }
+        {
+            // There is nowhere else to go.
+            return None;
+        }
         match input {
             Input::Back => self.back(),
             Input::Up if self.apps_focused => match self.app_index().checked_sub(1) {
@@ -873,6 +895,18 @@ impl Navigation {
             .map(|focus| focus.id.as_str())
     }
 
+    /// Goes back to Home from a page just opened, returning the word that
+    /// opens it on its own.
+    pub(crate) fn leave_home(&mut self) -> Option<&'static str> {
+        let word = match self.page {
+            Page::Home => return None,
+            Page::Power | Page::ConfirmPower(_) => "power",
+            _ => "settings",
+        };
+        self.back();
+        Some(word)
+    }
+
     /// Whether Home is showing with nothing open over it.
     pub(crate) fn at_rest(&self) -> bool {
         self.page == Page::Home && self.app_menu.is_none()
@@ -910,6 +944,9 @@ impl Navigation {
     }
 
     pub(crate) fn reconcile(&mut self, apps: &Apps) {
+        if self.apps_only && self.app_focus.is_none() {
+            self.focus_app_at(0, apps);
+        }
         let Some(focus) = &mut self.app_focus else {
             return;
         };
@@ -1082,13 +1119,15 @@ pub(crate) fn view<'a>(
                 app_error,
             ),
             (Page::Home, menu) => home(
-                header(
-                    clock,
-                    (!navigation.apps_focused).then(|| navigation.focused()),
-                    icons,
-                    available.width,
-                    size.width < 540.0,
-                ),
+                (!navigation.apps_only).then(|| {
+                    header(
+                        clock,
+                        (!navigation.apps_focused).then(|| navigation.focused()),
+                        icons,
+                        available.width,
+                        size.width < 540.0,
+                    )
+                }),
                 navigation,
                 apps,
                 menu.map(|(app, command)| {
@@ -1217,12 +1256,20 @@ pub(crate) fn view<'a>(
     .into()
 }
 
+/// Home at a comfortable size in the middle of a large display.
+pub(crate) fn on_desktop(home: Element<'_, Message>) -> Element<'_, Message> {
+    container(container(home).max_width(1280).max_height(860))
+        .center(Fill)
+        .style(|_| container::Style::default().background(BACKGROUND))
+        .into()
+}
+
 fn vertical_inset(height: f32) -> f32 {
     (height * 0.035).clamp(10.0, 44.0)
 }
 
 fn home<'a>(
-    header: Element<'a, Message>,
+    header: Option<Element<'a, Message>>,
     navigation: &Navigation,
     apps: &'a Apps,
     menu: Option<Element<'a, Message>>,
@@ -1233,7 +1280,9 @@ fn home<'a>(
     let compact = available.height < 460.0;
     let list = app_list(navigation, apps, available.height, compact, menu.is_some());
     if !split {
-        return column![header, list]
+        return column![]
+            .extend(header)
+            .push(list)
             .spacing(home_gap(compact))
             .width(Fill)
             .extend(app_error.map(app_error_note))
@@ -1255,12 +1304,11 @@ fn home<'a>(
         });
         container(column![].extend(art)).center_x(Fill).into()
     };
-    let content = column![
-        header,
-        row![container(list).width(LIST_WIDTH), beside].width(Fill),
-    ]
-    .spacing(home_gap(compact))
-    .width(Fill);
+    let content = column![]
+        .extend(header)
+        .push(row![container(list).width(LIST_WIDTH), beside].width(Fill))
+        .spacing(home_gap(compact))
+        .width(Fill);
     // Problems drop from the top, where the overlay speaks.
     stack![content]
         .extend(app_error.map(|error| {
@@ -1314,10 +1362,14 @@ fn list_metrics(compact: bool) -> (u32, u32, u32) {
 }
 
 /// How many apps fit under the header with room left for the pager and an error.
-fn list_capacity(available_height: f32, compact: bool) -> usize {
+fn list_capacity(available_height: f32, compact: bool, apps_only: bool) -> usize {
     let (row, focused, pager) = list_metrics(compact);
-    let (header, _, _) = header_metrics(compact);
-    let used = header + 2 * home_gap(compact) + APP_ERROR_HEIGHT + pager + PAGER_GAP + focused;
+    let header = if apps_only {
+        0
+    } else {
+        header_metrics(compact).0 + home_gap(compact)
+    };
+    let used = header + home_gap(compact) + APP_ERROR_HEIGHT + pager + PAGER_GAP + focused;
     1 + ((available_height as u32).saturating_sub(used) / row) as usize
 }
 
@@ -1333,7 +1385,11 @@ fn app_list<'a>(
         return text("No apps registered.").size(17).color(MUTED).into();
     }
     let index = navigation.app_index();
-    let window = list_window(list_capacity(available_height, compact), len, index);
+    let window = list_window(
+        list_capacity(available_height, compact, navigation.apps_only),
+        len,
+        index,
+    );
     let (_, _, pager_height) = list_metrics(compact);
     let pager = (window.len() < len).then(|| {
         row![
@@ -2713,6 +2769,13 @@ pub(crate) fn lit<'a, M: 'a>(
         .into()
 }
 
+pub(crate) fn shorten(words: &str, limit: usize) -> String {
+    match words.char_indices().nth(limit) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words.to_owned(),
+    }
+}
+
 /// Keeps words readable over the dots.
 fn plated(content: Element<'_, Message>, focused: bool) -> Element<'_, Message> {
     plated_by(content, focused, 8)
@@ -2809,7 +2872,7 @@ mod tests {
         assert!(metrics.audio_height(true, true) as f32 <= available);
         let rail = 32 + 30 + 12 + metrics.back_height + 5 * metrics.row_height;
         assert!((rail + 8 * metrics.row_gap) as f32 <= available);
-        assert!(list_capacity(available, false) >= 6);
+        assert!(list_capacity(available, false, false) >= 6);
     }
 
     #[test]
@@ -3218,6 +3281,7 @@ mod tests {
         let icons = [Icon {
             title: String::new(),
             graphic: Graphic::Fallback,
+            target: Default::default(),
         }];
         assert!(status_tray(&[], 2, 26).is_none());
         assert!(status_tray(&icons, 0, 26).is_none());
@@ -3767,10 +3831,38 @@ mod tests {
     }
 
     #[test]
+    fn a_home_of_only_apps_never_focuses_a_missing_control() {
+        let mut apps = registered_apps(&["one", "two"]);
+        let mut nav = Navigation::apps_only();
+        nav.reconcile(&apps);
+        assert_eq!(nav.hold_target(), Some("one"));
+        for input in [
+            Input::Up,
+            Input::Left,
+            Input::Back,
+            Input::NextGroup,
+            Input::PreviousGroup,
+        ] {
+            assert_eq!(nav.input(input, &apps), None);
+            assert_eq!(nav.hold_target(), Some("one"));
+        }
+        let _ = nav.input(Input::Down, &apps);
+        assert_eq!(
+            nav.input(Input::Activate, &apps),
+            request("two", AppCommand::Open)
+        );
+        apps.registered.clear();
+        nav.reconcile(&apps);
+        assert_eq!(nav.input(Input::Activate, &apps), None);
+        assert!(nav.at_rest());
+        assert!(list_capacity(700.0, false, true) > list_capacity(700.0, false, false));
+    }
+
+    #[test]
     fn app_list_keeps_focus_visible_at_every_height() {
         for compact in [false, true] {
             for height in [100.0, 288.0, 460.0, 670.0, 1080.0] {
-                let capacity = list_capacity(height, compact);
+                let capacity = list_capacity(height, compact, false);
                 assert!(list_window(capacity, 0, 0).is_empty());
                 for index in 0..24 {
                     let window = list_window(capacity, 24, index);
@@ -3786,7 +3878,7 @@ mod tests {
         for height in [288.0, 300.0, 320.0] {
             let available = height - 2.0 * vertical_inset(height);
             let (row, focused, pager) = list_metrics(true);
-            let rows = list_capacity(available, true) as u32;
+            let rows = list_capacity(available, true, false) as u32;
             assert!(rows >= 2, "{rows} at {height}");
             let list = pager + PAGER_GAP + focused + (rows - 1) * row;
             for compact_header in [false, true] {

@@ -10,9 +10,10 @@ use std::error::Error;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crate::device;
+use crate::{config, device};
 use notices::{Notice, Queue};
 use scene::{Card, Content, FADE, Rect, SHADOW, Text};
+pub(crate) use service::{PATH, Past, SERVICE};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
@@ -58,8 +59,11 @@ const STATUS: usize = 0;
 const NOTE: usize = 1;
 const LEVEL: usize = 2;
 
-/// Clear of Home's toolbar.
-const TOAST_TOP: f32 = 84.0;
+/// Clear of the bar, or of Home's toolbar.
+fn toast_top() -> f32 {
+    if config::flags().bar { 46.0 } else { 84.0 }
+}
+
 const TOAST_GAP: f32 = 8.0;
 const TOASTS: usize = 4;
 /// How long a toast stays when others are waiting for its place.
@@ -232,7 +236,7 @@ impl Overlay {
         if self.hidden.is_some() {
             return;
         }
-        let mut top = TOAST_TOP;
+        let mut top = toast_top();
         for toast in &mut self.toasts {
             let away = toast.shown.card.bounds.y + SHADOW - top;
             if away > 0.0 {
@@ -262,7 +266,7 @@ impl Overlay {
             top: self
                 .toasts
                 .last()
-                .map_or(TOAST_TOP, |last| last.bottom() + TOAST_GAP),
+                .map_or_else(toast_top, |last| last.bottom() + TOAST_GAP),
         };
         match self.show(content, notice.lifetime, handle) {
             Ok(shown) => self.toasts.push(Toast { notice, shown }),

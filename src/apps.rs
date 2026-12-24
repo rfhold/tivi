@@ -173,7 +173,7 @@ pub(crate) async fn bring_here(id: u64) -> Result<(), String> {
     focus(id).await
 }
 
-async fn ask(request: &str) -> Result<(), String> {
+pub(crate) async fn ask(request: &str) -> Result<(), String> {
     let path = env::var_os("NIRI_SOCKET").ok_or("NIRI_SOCKET is not set")?;
     timeout(IPC_TIMEOUT, async {
         let mut socket = BufReader::new(UnixStream::connect(path).await?);
@@ -191,6 +191,13 @@ async fn ask(request: &str) -> Result<(), String> {
             .then_some(())
             .ok_or_else(|| format!("Niri refused: {}", reply.trim()))
     })
+}
+
+/// Opens one of Tivi's pages in a window. Niri starts it, so it outlives the caller.
+pub(crate) async fn open_page(page: &'static str) -> Result<(), String> {
+    let tivi = env::current_exe().map_err(|error| error.to_string())?;
+    let request = serde_json::json!({ "Action": { "Spawn": { "command": [tivi, page] } } });
+    ask(&request.to_string()).await
 }
 
 /// Starts an app whether or not it is already open.

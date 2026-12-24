@@ -1,0 +1,9 @@
+[Unit]
+Description=Tivi bar
+PartOf=graphical-session.target
+After=tivi-overlay.service
+
+[Service]
+ExecStart=/usr/bin/tivi bar
+Restart=on-failure
+RestartSec=2

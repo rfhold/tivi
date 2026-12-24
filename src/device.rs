@@ -4,6 +4,7 @@ use tokio::{process::Command, time::timeout};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_SINK: &str = "@DEFAULT_AUDIO_SINK@";
+const DEFAULT_SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AudioState {
@@ -97,6 +98,72 @@ async fn wpctl(args: &[&str]) -> Result<String, String> {
 
 pub(crate) async fn read_volume() -> Result<(u32, bool), String> {
     parse_volume(&wpctl(&["get-volume", DEFAULT_SINK]).await?)
+}
+
+/// `None` without a microphone.
+pub(crate) async fn mic_muted() -> Option<bool> {
+    let volume = wpctl(&["get-volume", DEFAULT_SOURCE]).await.ok()?;
+    parse_volume(&volume).ok().map(|(_, muted)| muted)
+}
+
+pub(crate) async fn toggle_mic() -> Result<(), String> {
+    wpctl(&["set-mute", DEFAULT_SOURCE, "toggle"])
+        .await
+        .map(drop)
+}
+
+pub(crate) async fn toggle_mute() -> Result<(), String> {
+    wpctl(&["set-mute", DEFAULT_SINK, "toggle"]).await.map(drop)
+}
+
+pub(crate) async fn set_volume(percent: u32) -> Result<(), String> {
+    let level = format!("{}%", percent.min(100));
+    wpctl(&["set-volume", DEFAULT_SINK, &level]).await.map(drop)
+}
+
+/// The built-in display's backlight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Backlight {
+    name: String,
+    limit: u32,
+    pub(crate) percent: u32,
+}
+
+pub(crate) fn backlight() -> Option<Backlight> {
+    let folder = std::fs::read_dir("/sys/class/backlight").ok()?;
+    let path = folder.flatten().map(|entry| entry.path()).min()?;
+    let number = |file: &str| -> Option<u32> {
+        let text = std::fs::read_to_string(path.join(file)).ok()?;
+        text.trim().parse().ok()
+    };
+    let limit = number("max_brightness").filter(|limit| *limit > 0)?;
+    Some(Backlight {
+        name: path.file_name()?.to_str()?.to_owned(),
+        limit,
+        percent: (f64::from(number("brightness")?) * 100.0 / f64::from(limit)).round() as u32,
+    })
+}
+
+/// Never all the way down, so the screen stays readable.
+pub(crate) async fn set_backlight(backlight: Backlight, percent: u32) -> Result<(), String> {
+    let level = u64::from(backlight.limit) * u64::from(percent.clamp(1, 100)) / 100;
+    let set = async {
+        zbus::Connection::system()
+            .await?
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1/session/auto",
+                Some("org.freedesktop.login1.Session"),
+                "SetBrightness",
+                &("backlight", backlight.name.as_str(), level.max(1) as u32),
+            )
+            .await
+    };
+    match timeout(REQUEST_TIMEOUT, set).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err("setting the brightness timed out".into()),
+    }
 }
 
 fn parse_volume(output: &str) -> Result<(u32, bool), String> {

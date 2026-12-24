@@ -1,4 +1,5 @@
 mod apps;
+mod bar;
 mod config;
 mod device;
 mod dots;
@@ -7,6 +8,7 @@ mod overlay;
 mod remote;
 mod settings;
 mod setup;
+mod status;
 mod tray;
 mod ui;
 mod wifi_form;
@@ -20,6 +22,9 @@ use iced::keyboard::{
 };
 use iced::{Element, Event, Subscription, Task, Theme, event, mouse, time, window};
 
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
+use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
+use iced_layershell::to_layer_message;
 use ui::{Action, AppCommand, AppRequest, Category, DeviceRequest, DeviceView, Input, Navigation};
 
 const SELECT_HOLD: Duration = Duration::from_millis(550);
@@ -69,6 +74,8 @@ struct Tivi {
     window: Option<window::Id>,
     /// Opened at one page, so leaving it closes the window.
     page_only: bool,
+    /// Lies behind the windows, so its pages open in windows of their own.
+    desktop: bool,
     /// Part of a row that a touchpad has scrolled so far.
     scrolled: f32,
     in_front: bool,
@@ -97,6 +104,7 @@ struct SelectHold {
     started: Instant,
 }
 
+#[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
@@ -132,6 +140,7 @@ enum Message {
     WifiInput(u64, wifi_form::Input),
     WifiFinished(u64, Result<(), settings::JoinError>),
     InFront(bool),
+    PageOpened(Result<(), String>),
     Shimmer,
 }
 
@@ -140,6 +149,9 @@ fn main() {
     let result = match arguments.first().map(String::as_str) {
         None => home(None),
         Some("overlay") => overlay::run(),
+        Some("bar") => bar::run(),
+        Some("desktop") => desktop(),
+        Some(panel @ ("controls" | "notifications")) => bar::show(panel),
         Some("setup") => setup::run(&arguments[1..]),
         // Shows the Tivi that is running, or becomes it.
         Some("open") if config::flags().summoned => launcher::run(),
@@ -150,7 +162,7 @@ fn main() {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(_) => Err("usage: tivi [open | overlay | setup | network | bluetooth | display | audio | update | power | --version]".into()),
+        Some(_) => Err("usage: tivi [open | controls | notifications | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
     };
     if let Err(error) = result {
         eprintln!("tivi: {error}");
@@ -167,6 +179,7 @@ fn page(word: &str) -> Option<Action> {
         "audio" => Action::Open(Category::Audio),
         "update" => Action::Open(Category::Update),
         "power" => Action::Power,
+        "settings" => Action::Settings,
         _ => return None,
     })
 }
@@ -184,6 +197,43 @@ fn home(page: Option<Action>) -> Result<(), Box<dyn std::error::Error>> {
         .exit_on_close_request(false)
         .subscription(Tivi::subscription)
         .run()?;
+    Ok(())
+}
+
+/// Home as the desktop of every display.
+fn desktop() -> Result<(), Box<dyn std::error::Error>> {
+    iced_layershell::daemon(
+        || Tivi {
+            desktop: true,
+            in_front: false,
+            navigation: if config::flags().bar {
+                Navigation::apps_only()
+            } else {
+                Navigation::default()
+            },
+            ..Tivi::new()
+        },
+        || "tivi-desktop".to_owned(),
+        Tivi::update,
+        Tivi::view_on,
+    )
+    .theme(|_: &Tivi, _| Theme::Dark)
+    .subscription(Tivi::subscription)
+    .settings(Settings {
+        layer_settings: LayerShellSettings {
+            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+            layer: Layer::Background,
+            exclusive_zone: 0,
+            // Zero stretches between the anchors.
+            size: Some((0, 0)),
+            // Niri honours this down here only while a workspace has no windows.
+            keyboard_interactivity: KeyboardInteractivity::Exclusive,
+            start_mode: StartMode::AllScreens,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .run()?;
     Ok(())
 }
 
@@ -241,6 +291,7 @@ impl Tivi {
             wifi_visit: 0,
             window: None,
             page_only: false,
+            desktop: false,
             scrolled: 0.0,
             in_front: true,
             began: Instant::now(),
@@ -279,7 +330,12 @@ impl Tivi {
                 }
                 return self.finish_close();
             }
-            Message::InFront(in_front) => self.in_front = in_front,
+            Message::InFront(in_front) => {
+                self.in_front = in_front;
+                if self.desktop && in_front {
+                    return self.update(Message::Tick);
+                }
+            }
             Message::Shimmer => dots::set_glint(self.began.elapsed()),
             Message::Home => return self.go_home(),
             Message::HomeFocused(result) => {
@@ -300,6 +356,10 @@ impl Tivi {
                     return self.finish_close();
                 }
                 self.clock = local_time();
+                if self.desktop && !self.in_front && !self.apps.registered.is_empty() {
+                    // It looks again as soon as it is back in use.
+                    return Task::none();
+                }
                 return Task::batch([
                     self.scan_apps(),
                     self.refresh_device(),
@@ -311,7 +371,7 @@ impl Tivi {
                 return self.navigate(input);
             }
             Message::Escape => {
-                if config::flags().summoned && self.navigation.at_rest() {
+                if !self.desktop && config::flags().summoned && self.navigation.at_rest() {
                     return self.dismiss();
                 }
                 return self.update(Message::Remote(Input::Back));
@@ -359,7 +419,11 @@ impl Tivi {
             Message::AppActionFinished(request, result) => {
                 self.pending_action = false;
                 match result {
-                    Ok(_) if config::flags().summoned && request.command == AppCommand::Open => {
+                    Ok(_)
+                        if !self.desktop
+                            && config::flags().summoned
+                            && request.command == AppCommand::Open =>
+                    {
                         return self.dismiss();
                     }
                     Ok(started) => {
@@ -513,6 +577,11 @@ impl Tivi {
                 }
                 return self.refresh_settings();
             }
+            Message::PageOpened(Err(error)) => {
+                eprintln!("tivi: could not open a page: {error}");
+                self.app_error = Some("Couldn’t open this page.");
+            }
+            _ => {}
         }
 
         Task::none()
@@ -597,6 +666,12 @@ impl Tivi {
     }
 
     fn after_navigation(&mut self, previous: (bool, bool)) -> Task<Message> {
+        if self.desktop
+            && let Some(page) = self.navigation.leave_home()
+        {
+            self.app_error = None;
+            return Task::perform(apps::open_page(page), Message::PageOpened);
+        }
         if self.page_only && self.navigation.at_rest() {
             return self.dismiss();
         }
@@ -943,10 +1018,20 @@ impl Tivi {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            // Covered by windows, the desktop only has its clock to keep.
+            time::every(Duration::from_secs(if self.desktop && !self.in_front {
+                5
+            } else {
+                1
+            }))
+            .map(|_| Message::Tick),
             window::open_events().map(Message::Opened),
             window::close_requests().map(Message::CloseRequested),
-            remote::subscription().map(|()| Message::Home),
+            if self.desktop {
+                Subscription::none()
+            } else {
+                remote::subscription().map(|()| Message::Home)
+            },
             if self.visible_wifi().is_some() {
                 event::listen_with(wifi_key_event)
                     .with(self.wifi_visit)
@@ -954,7 +1039,11 @@ impl Tivi {
             } else {
                 event::listen_with(remote_event)
             },
-            tray::subscription().map(Message::StatusIcons),
+            if self.desktop && config::flags().bar {
+                Subscription::none()
+            } else {
+                tray::subscription().map(Message::StatusIcons)
+            },
             event::listen_with(front_event),
             // Frames only run while an activity indicator shows.
             if self.in_front && self.working() {
@@ -980,6 +1069,10 @@ impl Tivi {
         self.wifi.as_ref().filter(|setup| !setup.dismiss_on_finish)
     }
 
+    fn view_on(&self, _: window::Id) -> Element<'_, Message> {
+        self.view()
+    }
+
     fn view(&self) -> Element<'_, Message> {
         if let Some(setup) = self.visible_wifi() {
             let visit = self.wifi_visit;
@@ -988,7 +1081,7 @@ impl Tivi {
                 .view(setup.busy, setup.error.as_deref())
                 .map(move |input| Message::WifiInput(visit, input));
         }
-        ui::view(
+        let view = ui::view(
             &self.clock,
             &self.navigation,
             &self.status_icons,
@@ -1007,7 +1100,12 @@ impl Tivi {
                     .or(self.settings_read_error.as_deref()),
                 display_preview: self.display_preview.is_some(),
             },
-        )
+        );
+        if self.desktop {
+            ui::on_desktop(view)
+        } else {
+            view
+        }
     }
 }
 
@@ -1483,6 +1581,24 @@ mod tests {
         ));
         assert_eq!(tivi.launch_grace, before);
         assert!(tivi.app_error.is_some());
+    }
+
+    #[test]
+    fn the_desktop_stays_put_and_opens_pages_elsewhere() {
+        for action in [Action::Settings, Action::Power] {
+            let mut tivi = tivi_with_focused_app();
+            tivi.desktop = true;
+            let _ = tivi.update(Message::Clicked(action));
+            assert!(tivi.navigation.at_rest());
+            let _ = tivi.update(Message::Escape);
+            assert!(tivi.close_requested.is_none());
+        }
+        let mut tivi = tivi_with_focused_app();
+        tivi.desktop = true;
+        let _ = tivi.update(Message::AppMenu("app".into()));
+        assert!(!tivi.navigation.at_rest());
+        let _ = tivi.update(Message::Escape);
+        assert!(tivi.navigation.at_rest());
     }
 
     #[test]

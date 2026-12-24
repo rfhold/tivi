@@ -103,6 +103,8 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
             None
         }
     };
+    // A panel under this would keep the keyboard.
+    let _ = runtime.block_on(crate::bar::ask(""));
     let (apps, windows) = runtime.block_on(async { tokio::join!(apps::installed(), apps::open()) });
     std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
     let start = move || {
@@ -401,7 +403,7 @@ impl Launcher {
         ])
         .width(WIDTH)
         .padding(1)
-        .style(|_| ui::plate_style(16.0).background(Color::from_rgb8(9, 9, 11)));
+        .style(|_| ui::plate_style(16.0).background(ui::PANEL));
         mouse_area(container(opaque(panel)).center(Fill).style(|_| {
             container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, 0.55))
         }))
@@ -465,7 +467,7 @@ impl Launcher {
         };
         let label = row![
             icon,
-            text(shorten(label, 34))
+            text(ui::shorten(label, 34))
                 .size(16)
                 .color(ui::control_text(selected))
                 .wrapping(text::Wrapping::None)
@@ -476,7 +478,7 @@ impl Launcher {
             container(ui::plated_by(label.into(), selected, 5))
                 .width(Fill)
                 .clip(true),
-            text(shorten(&note, 26))
+            text(ui::shorten(&note, 26))
                 .size(14)
                 .color(ui::MUTED)
                 .wrapping(text::Wrapping::None),
@@ -553,13 +555,6 @@ fn page_icon(page: usize) -> &'static [u8] {
         "audio" => include_bytes!("icons/audio.svg"),
         "update" => include_bytes!("icons/update.svg"),
         _ => include_bytes!("icons/power.svg"),
-    }
-}
-
-fn shorten(words: &str, limit: usize) -> String {
-    match words.char_indices().nth(limit) {
-        Some((end, _)) => format!("{}…", words[..end].trim_end()),
-        None => words.to_owned(),
     }
 }
 

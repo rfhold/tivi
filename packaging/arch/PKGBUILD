@@ -1,11 +1,14 @@
 pkgname=tivi
 pkgver=${TIVI_VERSION:?run packaging/package.sh}
 pkgrel=${TIVI_RELEASE:?run packaging/package.sh}
-pkgdesc='Launcher, home screen, and overlay for Niri'
+pkgdesc='Launcher, bar, home screen, and overlay for Niri'
 arch=('x86_64')
 depends=('glib2' 'glibc' 'libgcc' 'libpulse' 'libxkbcommon' 'niri' 'ttf-font' 'wayland' 'wireplumber')
 optdepends=('networkmanager: Wi-Fi and network settings'
             'bluez: Bluetooth settings'
+            'upower: battery level'
+            'power-profiles-daemon: power profiles'
+            'gammastep: night light'
             'pacman-contrib: update checks')
 options=('!buildflags' '!debug')
 
@@ -20,5 +23,7 @@ package() {
     install -Dm644 "$assets/tivi.desktop" "$pkgdir/usr/share/applications/tivi.desktop"
     install -Dm644 "$assets/tivi.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/tivi.svg"
     install -Dm644 "$assets/tivi-overlay.service" "$pkgdir/usr/lib/systemd/user/tivi-overlay.service"
+    install -Dm644 "$assets/tivi-desktop.service" "$pkgdir/usr/lib/systemd/user/tivi-desktop.service"
+    install -Dm644 "$assets/tivi-bar.service" "$pkgdir/usr/lib/systemd/user/tivi-bar.service"
     install -Dm644 "$TIVI_REPO/README.md" "$pkgdir/usr/share/doc/tivi/README.md"
 }

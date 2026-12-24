@@ -56,7 +56,11 @@ sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 
 Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` removes all three.
 
-In PC mode, Mod+Space opens the launcher, and pressing it again closes it. `tivi open` does the same from a script. Type to search open windows, apps, and settings. The window you used before this one comes first, so Mod+Space then Enter switches back to it.
+In PC mode, Home is the desktop: it lies behind your windows on every display and lists your apps, and nothing the bar already shows. On a workspace with no windows, the keyboard controls it. Otherwise, windows keep the keyboard, and you can still click whatever part of Home shows.
+
+The bar shows workspaces, the time, the tray, network, sound, notifications, and battery. Mod+S opens quick controls and Mod+N opens past notifications; clicking the bar does the same. Scroll over the speaker to change the volume, or right-click it to mute. Arrow keys, Enter, and Escape work in every panel, Shift+Enter opens the settings page or menu behind an item, and Delete dismisses a notification. Night light needs `gammastep`.
+
+Mod+Space opens the launcher, and pressing it again closes it. `tivi open` does the same from a script. Type to search open windows, apps, and settings. The window you used before this one comes first, so Mod+Space then Enter switches back to it.
 
 | Key | On a window | On an app |
 |---|---|---|
@@ -81,10 +85,22 @@ notifications = true
 | `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
 | `summoned` | false | true | `tivi open` shows the launcher panel instead of Home, and it closes after use |
 | `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
-| `notifications` | true | false | The overlay shows app notifications |
-| `volume_display` | true | false | The overlay shows volume changes |
+| `desktop` | false | true | Home is part of the desktop session, behind every window. With `bar`, it lists only apps |
+| `bar` | false | true | Tivi has a bar, so toasts leave room for it |
+| `notifications` | true | true | The overlay shows app notifications |
+| `volume_display` | true | true | The overlay shows volume changes |
 
-PC mode leaves notifications and volume to your desktop shell for now.
+Another desktop shell must give up its own bar, notifications, volume display, and wallpaper first. For Noctalia:
+
+```bash
+noctalia msg config-set bar.default.enabled false
+noctalia msg config-set notification.enable_daemon false
+noctalia msg config-set osd.kinds.volume false
+noctalia msg config-set osd.kinds.volume_output false
+noctalia msg config-set wallpaper.enabled false
+```
+
+Set them to `true` to go back. Tivi does not replace the lock screen, admin prompts, or media and brightness keys yet.
 
 ## Publish
 

@@ -2,6 +2,10 @@
 spawn-at-startup "systemctl" "--user" "start" "tivi-overlay.service"
 spawn-at-startup "tivi"
 
+hotkey-overlay {
+    skip-at-startup
+}
+
 window-rule {
     match app-id="^tivi$"
     open-fullscreen true

@@ -19,7 +19,7 @@ use zbus::message::{Header, Type};
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 use zbus::proxy::{self, CacheProperties, MethodFlags};
-use zbus::{Connection, MatchRule, MessageStream, ObjectPath, OwnedVariant};
+use zbus::{Connection, MatchRule, MessageStream, ObjectPath, OwnedVariant, Variant};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -44,6 +44,173 @@ const ICON_SIZE: u32 = 24;
 pub(crate) struct Icon {
     pub(crate) title: String,
     pub(crate) graphic: Graphic,
+    pub(crate) target: Target,
+}
+
+/// Where to send clicks on an icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Target {
+    service: String,
+    path: String,
+    menu: Option<String>,
+    /// The icon has no action besides its menu.
+    menu_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub(crate) id: i32,
+    pub(crate) label: String,
+    pub(crate) enabled: bool,
+    pub(crate) checked: bool,
+    /// A line goes above it.
+    pub(crate) divided: bool,
+    pub(crate) inner: Vec<Choice>,
+}
+
+const MENU: &str = "com.canonical.dbusmenu";
+const MENU_DEPTH: usize = 6;
+const MENU_LIMIT: usize = 200;
+const CLICK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Clicks an icon. `Some` when it answers with a menu instead.
+pub(crate) async fn activate(target: Target) -> Result<Option<Vec<Choice>>, String> {
+    if !target.menu_only {
+        let clicked = click(
+            &target.service,
+            &target.path,
+            ITEM,
+            "Activate",
+            &(0i32, 0i32),
+        )
+        .await;
+        if clicked.is_ok() || target.menu.is_none() {
+            return clicked.map(|_| None);
+        }
+    }
+    menu(target).await.map(Some)
+}
+
+pub(crate) async fn menu(target: Target) -> Result<Vec<Choice>, String> {
+    let path = target.menu.as_deref().ok_or("this icon has no menu")?;
+    // Some apps only fill in their menu when it is about to show.
+    let _ = click(&target.service, path, MENU, "AboutToShow", &(0i32,)).await;
+    let names: Vec<&str> = Vec::new();
+    let body = (0i32, -1i32, names);
+    let reply = click(&target.service, path, MENU, "GetLayout", &body).await?;
+    type Layout = (u32, (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>));
+    let body = reply.body();
+    let (_, (_, _, items)) = body
+        .deserialize::<Layout>()
+        .map_err(|error| error.to_string())?;
+    let mut left = MENU_LIMIT;
+    let items = items.into_iter().map(Variant::from).collect();
+    Ok(choices(items, MENU_DEPTH, &mut left))
+}
+
+pub(crate) async fn choose(target: Target, id: i32) -> Result<(), String> {
+    let path = target.menu.as_deref().ok_or("this icon has no menu")?;
+    let body = (id, "clicked", Variant::from(0i32), 0u32);
+    click(&target.service, path, MENU, "Event", &body)
+        .await
+        .map(drop)
+}
+
+async fn click<B>(
+    service: &str,
+    path: &str,
+    interface: &str,
+    method: &str,
+    body: &B,
+) -> Result<zbus::Message, String>
+where
+    B: serde::Serialize + zbus::DynamicType + Sync,
+{
+    let call = async {
+        Connection::session()
+            .await?
+            .call_method(Some(service), path, Some(interface), method, body)
+            .await
+    };
+    match time::timeout(CLICK_TIMEOUT, call).await {
+        Ok(reply) => reply.map_err(|error| error.to_string()),
+        Err(_) => Err(format!("{service} did not answer")),
+    }
+}
+
+fn choices(items: Vec<Variant<'_>>, depth: usize, left: &mut usize) -> Vec<Choice> {
+    let mut found = Vec::new();
+    let mut divided = false;
+    for mut item in items {
+        while let Variant::Variant(inner) = item {
+            item = *inner;
+        }
+        if depth == 0 || *left == 0 {
+            break;
+        }
+        *left -= 1;
+        let Variant::Structure(item) = item else {
+            continue;
+        };
+        let Ok([Variant::I32(id), about, Variant::Array(inner)]) =
+            <[Variant<'_>; 3]>::try_from(item.into_fields())
+        else {
+            continue;
+        };
+        let Ok(mut about) = HashMap::<String, OwnedVariant>::try_from(about) else {
+            continue;
+        };
+        let text = |name: &str| {
+            let value = about.get(name)?;
+            <&str>::try_from(value).ok().map(str::to_owned)
+        };
+        let kind = text("type");
+        let label = text("label").unwrap_or_default();
+        let mut flag = |name: &str| {
+            about
+                .remove(name)
+                .and_then(|value| bool::try_from(value).ok())
+                .unwrap_or(true)
+        };
+        if !flag("visible") {
+            continue;
+        }
+        if kind.as_deref() == Some("separator") {
+            divided = !found.is_empty();
+            continue;
+        }
+        let enabled = flag("enabled");
+        let checked = about
+            .remove("toggle-state")
+            .and_then(|value| i32::try_from(value).ok())
+            == Some(1);
+        let inner = inner
+            .inner()
+            .iter()
+            .filter_map(|item| item.try_clone().ok());
+        found.push(Choice {
+            id,
+            label: plain(&label),
+            enabled,
+            checked,
+            divided: std::mem::take(&mut divided),
+            inner: choices(inner.collect(), depth - 1, left),
+        });
+    }
+    found
+}
+
+/// A label without its underscores, which mark shortcut letters.
+fn plain(label: &str) -> String {
+    let mut plain = String::new();
+    let mut letters = label.chars().filter(|letter| !letter.is_control());
+    while let Some(letter) = letters.next() {
+        match letter {
+            '_' => plain.extend(letters.next()),
+            _ => plain.push(letter),
+        }
+    }
+    plain.chars().take(MAX_TITLE).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -461,6 +628,7 @@ async fn snapshot(connection: &Connection, watcher_owner: &str) -> zbus::Result<
 struct DisplayIcon {
     title: String,
     visual: Visual,
+    target: Target,
 }
 
 impl DisplayIcon {
@@ -475,6 +643,7 @@ impl DisplayIcon {
         Icon {
             title: self.title.clone(),
             graphic,
+            target: self.target.clone(),
         }
     }
 }
@@ -554,7 +723,25 @@ async fn load_icon(connection: &Connection, address: &Address) -> Option<Display
         .flatten()
         .or_else(|| visual("IconName", "IconPixmap"))
         .unwrap_or(Visual::Fallback);
-    Some(DisplayIcon { title, visual })
+    let menu = properties
+        .remove("Menu")
+        .and_then(|menu| zbus::OwnedObjectPath::try_from(menu).ok())
+        .map(|menu| menu.to_string())
+        .filter(|menu| menu != "/" && menu != "/NO_DBUSMENU");
+    let menu_only = properties
+        .remove("ItemIsMenu")
+        .and_then(|only| bool::try_from(only).ok())
+        .unwrap_or_default();
+    Some(DisplayIcon {
+        title,
+        visual,
+        target: Target {
+            service: address.service.clone(),
+            path: address.path.clone(),
+            menu,
+            menu_only,
+        },
+    })
 }
 
 type Pixmap = (i32, i32, Vec<u8>);

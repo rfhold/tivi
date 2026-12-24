@@ -1,0 +1,10 @@
+[Unit]
+Description=Tivi desktop
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/tivi desktop
+Restart=on-failure
+RestartSec=2
+# Apps opened from the desktop outlive it.
+KillMode=process

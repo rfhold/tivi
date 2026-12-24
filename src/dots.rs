@@ -10,11 +10,11 @@ use iced::widget::image::Handle;
 
 /// Pixels per logical point; matches the TV's 4K output at scale 3.
 const SCALE: f32 = 3.0;
-const CACHE_LIMIT: usize = 24;
+const CACHE_LIMIT: usize = 32;
 const GRID: u32 = 60;
-const YOU: [u8; 3] = [250, 245, 235];
-const SYSTEM: [u8; 3] = [179, 199, 230];
-const FAILED: [u8; 3] = [255, 122, 105];
+pub(crate) const YOU: [u8; 3] = [250, 245, 235];
+pub(crate) const SYSTEM: [u8; 3] = [179, 199, 230];
+pub(crate) const FAILED: [u8; 3] = [255, 122, 105];
 
 /// How long the glint takes to cross an activity indicator.
 const SWEEP: f32 = 1.4;
@@ -58,6 +58,17 @@ enum Key {
     },
     Meter {
         percent: u32,
+    },
+    Level {
+        width: u32,
+        height: u32,
+        percent: u32,
+        color: [u8; 3],
+    },
+    Space {
+        active: bool,
+        used: bool,
+        urgent: bool,
     },
     Icon {
         name: String,
@@ -275,6 +286,57 @@ pub(crate) fn meter(percent: u32) -> Picture {
             let on = step * 100 < percent * 40;
             let (radius, alpha) = if on { (1.8, 0.95) } else { (1.1, 0.35) };
             canvas.dot(step as f32 * 5.0 + 2.5, 6.0, radius, YOU, alpha);
+        }
+        canvas
+    })
+}
+
+/// Rows of dots filled to `percent`, for the bar and its panels.
+pub(crate) fn level(width: u32, height: u32, percent: u32, color: [u8; 3]) -> Picture {
+    let percent = percent.min(100);
+    let key = Key::Level {
+        width,
+        height,
+        percent,
+        color,
+    };
+    cached(key, || {
+        let pitch = if height > 11 { 5 } else { 4 };
+        let mut canvas = Canvas::new(width as f32, height as f32);
+        let columns = width / pitch;
+        let at = |step: u32| (step as f32 + 0.5) * pitch as f32;
+        for column in 0..columns {
+            let on = column * 100 < percent * columns;
+            let alpha = if on { 0.9 } else { 0.16 };
+            for row in 0..height / pitch {
+                canvas.dot(at(column), at(row), pitch as f32 * 0.34, color, alpha);
+            }
+        }
+        canvas
+    })
+}
+
+/// A workspace: longer when it is in view, dimmer when it is empty.
+pub(crate) fn space(active: bool, used: bool, urgent: bool) -> Picture {
+    let key = Key::Space {
+        active,
+        used,
+        urgent,
+    };
+    cached(key, || {
+        let columns = if active { 7 } else { 2 };
+        let mut canvas = Canvas::new(columns as f32 * 4.0, 8.0);
+        let (color, alpha) = match (urgent, active, used) {
+            (true, ..) => (FAILED, 0.95),
+            (_, true, _) => (YOU, 0.95),
+            (_, _, true) => (YOU, 0.5),
+            _ => (YOU, 0.2),
+        };
+        let at = |step: i32| step as f32 * 4.0 + 2.0;
+        for column in 0..columns {
+            for row in 0..2 {
+                canvas.dot(at(column), at(row), 1.4, color, alpha);
+            }
         }
         canvas
     })

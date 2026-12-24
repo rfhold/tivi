@@ -22,6 +22,10 @@ pub(crate) struct Flags {
     pub(crate) summoned: bool,
     /// Home lists every installed app, not only those registered with Tivi.
     pub(crate) all_apps: bool,
+    /// Home is the desktop, behind every window.
+    pub(crate) desktop: bool,
+    /// Tivi draws the bar and its panels.
+    pub(crate) bar: bool,
     /// The overlay shows app notifications.
     pub(crate) notifications: bool,
     /// The overlay shows volume changes.
@@ -35,16 +39,19 @@ impl Mode {
                 fullscreen_home: true,
                 summoned: false,
                 all_apps: false,
+                desktop: false,
+                bar: false,
                 notifications: true,
                 volume_display: true,
             },
-            // The desktop shell keeps the last two until Tivi replaces it.
             Self::Pc => Flags {
                 fullscreen_home: false,
                 summoned: true,
                 all_apps: true,
-                notifications: false,
-                volume_display: false,
+                desktop: true,
+                bar: true,
+                notifications: true,
+                volume_display: true,
             },
         }
     }
@@ -65,6 +72,8 @@ struct Overrides {
     fullscreen_home: Option<bool>,
     summoned: Option<bool>,
     all_apps: Option<bool>,
+    desktop: Option<bool>,
+    bar: Option<bool>,
     notifications: Option<bool>,
     volume_display: Option<bool>,
 }
@@ -76,6 +85,8 @@ fn parse(contents: &str) -> Result<Flags, toml::de::Error> {
         fullscreen_home: flags.fullscreen_home.unwrap_or(preset.fullscreen_home),
         summoned: flags.summoned.unwrap_or(preset.summoned),
         all_apps: flags.all_apps.unwrap_or(preset.all_apps),
+        desktop: flags.desktop.unwrap_or(preset.desktop),
+        bar: flags.bar.unwrap_or(preset.bar),
         notifications: flags.notifications.unwrap_or(preset.notifications),
         volume_display: flags.volume_display.unwrap_or(preset.volume_display),
     })
@@ -133,11 +144,11 @@ mod tests {
 
     #[test]
     fn a_flag_overrides_only_itself() {
-        let flags = parse("mode = \"pc\"\n[flags]\nnotifications = true").unwrap();
+        let flags = parse("mode = \"pc\"\n[flags]\nnotifications = false").unwrap();
         assert_eq!(
             flags,
             Flags {
-                notifications: true,
+                notifications: false,
                 ..Mode::Pc.flags()
             }
         );
