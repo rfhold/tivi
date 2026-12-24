@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tivi · Reskin study</title>
+<style>
+  :root { --you: #faf5eb; --sys: #b3c7e6; --fail: #ff7a69; --text: #f1f3f7; --soft: #c4c7cd; --muted: #9599a2; --faint: #6d717a; --line: rgba(255,255,255,.13); --hair: rgba(255,255,255,.08); --plate: rgba(17,17,20,.94) }
+  * { box-sizing: border-box; margin: 0 }
+  body { background: #1b1c20; color: var(--soft); font: 15px "Noto Sans", system-ui, sans-serif }
+  header.top { padding: 28px 28px 8px; max-width: 1100px }
+  h1 { font-size: 22px; font-weight: 600; color: var(--text) }
+  header.top p { margin-top: 8px; line-height: 1.5 }
+  .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 28px }
+  .heads { position: sticky; top: 0; z-index: 9; background: #1b1c20; padding-block: 14px }
+  .heads b { color: var(--text); display: block; font-size: 17px }
+  .heads span { font-size: 13px; color: #aeb2ba }
+  h2 { font-size: 15px; font-weight: 600; color: var(--text); padding: 22px 28px 8px }
+  .frame { position: relative; aspect-ratio: 16/9; overflow: hidden; background: #000; border: 0; padding: 0; width: 100%; display: block; cursor: zoom-in; text-align: left; font: inherit; color: inherit; border-radius: 4px }
+  .frame:focus-visible { outline: 2px solid var(--sys); outline-offset: 3px }
+  #big { position: fixed; inset: 0; background: #000; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center }
+  #big.on { display: flex }
+  #big .frame { width: min(100vw, calc((100vh - 48px) * 16 / 9)); cursor: default; border-radius: 0 }
+  #big nav { height: 48px; width: 100%; display: flex; gap: 8px; align-items: center; justify-content: center; background: #1b1c20 }
+  nav button { font: inherit; font-size: 14px; color: var(--soft); background: none; border: 1px solid #44474f; border-radius: 7px; padding: 5px 12px; cursor: pointer }
+  nav button[aria-pressed=true] { background: var(--you); color: #111 }
+  nav span { min-width: 210px; text-align: center }
+
+  /* The TV: 1280 x 720 logical */
+  .tv { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; background: #000; color: var(--soft); font-size: 18px; line-height: 24px; overflow: hidden }
+  .tv svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block }
+  .tv canvas { display: block }
+  .abs { position: absolute }
+  .mute { color: var(--muted) } .small { font-size: 15px; line-height: 20px }
+  .row { display: flex; align-items: center }
+  .grow { flex: 1; min-width: 0 }
+  .plate { background: var(--plate); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 22px rgba(0,0,0,.5); color: var(--text) }
+  .mark { width: 7px; height: 7px; border-radius: 50%; background: var(--sys); flex: none }
+  .mark.you { background: var(--you) } .mark.fail { background: var(--fail) } .mark.off { background: #44474f }
+  .off { color: var(--faint) }
+  .ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none }
+  .ring rect { fill: none; stroke: var(--you); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 0 3.6 }
+  .lead { position: absolute; height: 2px; background: radial-gradient(circle, var(--you) 1px, transparent 1.2px) 0 0/3.6px 2px }
+
+  /* A. Callout */
+  .A .f { position: relative; color: var(--text) }
+  .A .r { height: 54px; padding: 0 16px; display: flex; align-items: center; gap: 14px; position: relative; border-bottom: 1px solid var(--hair) }
+  .A .r.f { border-color: transparent }
+  .A .btn { position: relative; padding: 10px 18px; min-width: 150px }
+
+  /* B. Plate */
+  .B .r { height: 52px; padding: 0 18px; display: flex; align-items: center; gap: 14px; border-radius: 10px }
+  .B .f { background: var(--you); color: #131316 } .B .f .mute { color: #55524b }
+  .B .btn { padding: 12px 20px; border-radius: 10px; min-width: 150px; text-align: center }
+  .B .btn:not(.f) { background: #24252a }
+
+  /* C. Scope */
+  .C .r { height: 54px; padding: 0 20px; display: flex; align-items: center; gap: 14px; position: relative; border-radius: 10px }
+  .C .f { position: relative; color: var(--text); isolation: isolate }
+  .C .f::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: radial-gradient(circle, rgba(250,245,235,.62) 1px, transparent 1.35px) 3px 3px/6px 6px; -webkit-mask: linear-gradient(90deg, #000, transparent 62%); mask: linear-gradient(90deg, #000, transparent 62%) }
+  .C .f::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--you) }
+  .C .f .t { background: #000; padding: 1px 8px; margin-left: -8px; border-radius: 5px }
+  .C .key.f::before { -webkit-mask: none; mask: none }
+  .C .key.f::after { display: none }
+  .C .btn { padding: 12px 22px; min-width: 180px; border-radius: 10px }
+  .C .btn:not(.f) { color: var(--muted) }
+</style>
+
+<header class="top">
+  <h1>Tivi reskin: 14 screens, three directions</h1>
+  <p>All three share the overlay's rules: near-black plates, fine dots, small labels. Warm white marks where you are, cool blue is Tivi or the agent, and coral is a problem. Select a screen to enlarge it, then use the arrow keys: left and right change direction, up and down change screen.</p>
+</header>
+<div class="cols heads">
+  <div><b>A. Callout</b><span>A spec sheet on black. Focus is the agent's dotted outline.</span></div>
+  <div><b>B. Plate</b><span>Panels float over Home. Focus is a solid light bar.</span></div>
+  <div><b>C. Scope</b><span>Dots do the work: clock, levels, timers and focus.</span></div>
+</div>
+<main></main>
+<div id="big"><button class="frame" tabindex="-1" aria-label="Enlarged screen"></button><nav></nav></div>
+
+<script>
+const icons = {
+  settings: '<path d="M9.7 3.5h4.6l.5 2.3 1.5.9 2.3-.7 2.3 4-1.7 1.6v1l1.7 1.6-2.3 4-2.3-.7-1.5.9-.5 2.3H9.7l-.5-2.3-1.5-.9-2.3.7-2.3-4 1.7-1.6v-1L3.1 10l2.3-4 2.3.7 1.5-.9z"/><circle cx="12" cy="12" r="3"/>',
+  power: '<path d="M12 3v9M7.05 6.7a7.5 7.5 0 1 0 9.9 0"/>',
+  audio: '<path d="M3.5 9h4L12 5v14l-4.5-4h-4zM15.5 9a4.3 4.3 0 0 1 0 6m2.8-8.8a8.2 8.2 0 0 1 0 11.6"/>',
+  network: '<path d="M3 9.5a13 13 0 0 1 18 0M6.2 13a8.4 8.4 0 0 1 11.6 0M9.3 16.3a4 4 0 0 1 5.4 0"/><circle cx="12" cy="19.3" r=".6"/>',
+  bluetooth: '<path d="m7 7.5 10 9-5 4.500V3l5 4.500-10 9"/>',
+  display: '<rect x="3" y="4.500" width="18" height="12" rx="1.500"/><path d="M8.500 20h7"/>',
+  update: '<path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 19.500h14"/>',
+  back: '<path d="m14.500 5.500-6.500 6.500 6.500 6.500"/>',
+}
+const icon = name => `<svg class="i" viewBox="0 0 24 24">${icons[name]}</svg>`
+// Simplified stand-ins for the installed app icons.
+const apps = [
+  ['Plex', '#e5a00d', '<path d="M30 18h18l22 32-22 32H30l22-32z" fill="#e5a00d"/>', 1],
+  ['SoundCloud', '#ff5500', '<path d="M50 34a20 20 0 0 1 24 16 12 12 0 0 1 2 24H50zM42 42v32M34 48v26M26 52v22M18 56v16" fill="#ff5500" stroke="#ff5500" stroke-width="4" stroke-linecap="round"/>', 1],
+  ['Jellyfin', '#8a6fd8', '<path d="M50 16 86 80H14z" fill="none" stroke="#8a86e0" stroke-width="9" stroke-linejoin="round"/><path d="m50 46 14 24H36z" fill="#5aa9e0"/>', 1],
+  ['Spotify', '#1ed760', '<circle cx="50" cy="50" r="34" fill="#1ed760"/><path d="M31 40q20-7 40 4M34 52q17-6 33 4M37 63q13-4 26 3" fill="none" stroke="#08130b" stroke-width="5.500" stroke-linecap="round"/>', 0],
+  ['Screenroom', '#6aa7ff', '<rect x="16" y="24" width="68" height="44" rx="7" fill="none" stroke="#6aa7ff" stroke-width="7"/><path d="M36 82h28" stroke="#6aa7ff" stroke-width="7" stroke-linecap="round"/>', 0],
+]
+const art = (n, size) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" style="display:block;flex:none">${apps[n][2]}</svg>`
+const ring = r => `<svg class="ring"><rect width="100%" height="100%" rx="${r || 8}"/></svg>`
+const at = (x, y, html, css = '', cls = '') => `<div class="abs ${cls}" style="left:${x}px;top:${y}px;${css}">${html}</div>`
+const mid = (y, html) => `<div class="abs" style="left:0;right:0;top:${y}px;display:flex;flex-direction:column;align-items:center;gap:8px">${html}</div>`
+const cv = (kind, w, h, arg = '') => `<canvas data-kind="${kind}" data-arg="${arg}" width="${w * 2}" height="${h * 2}" style="width:${w}px;height:${h}px"></canvas>`
+const wave = kind => `<div class="plate" style="border-radius:13px;width:${kind === 'voice' ? 112 : 76}px;height:26px;overflow:hidden">${cv('wave', kind === 'voice' ? 110 : 74, 24, kind)}</div>`
+const meter = (w, value, kind = 'you') => cv('meter', w, 14, value + ',' + kind)
+const sayPlate = (html, css = '') => `<div class="plate" style="padding:8px 16px;max-width:720px;${css}">${html}</div>`
+
+// What each settings screen holds: [group, label, value, extra]
+const lists = {
+  settings: { title: 'Settings', at: 2, note: 'Resolution, refresh rate and interface size', rows: [
+    ['Connectivity', 'Wi-Fi / Network', 'Wired', 'network'], ['', 'Bluetooth', 'Remote connected', 'bluetooth'],
+    ['Device', 'Display', '4K, 24 Hz', 'display'], ['', 'Audio', '45%', 'audio'], ['', 'Update', 'Not checked yet', 'update']] },
+  audio: { title: 'Audio', rail: 3, at: 0, note: 'Left and Right change the level', rows: [
+    ['Level', 'Volume', '45%', 'meter'], ['', 'Mute', 'Off'], ['Output', 'Output device', 'HDMI / DisplayPort']] },
+  resolution: { title: 'Resolution', rail: 2, at: 1, note: 'You get 15 seconds to keep it', rows: [
+    ['Display', '3840 × 2160', 'Current', 'current'], ['', '2560 × 1440', ''], ['', '1920 × 1080', ''], ['', '1680 × 1050', ''], ['', '1280 × 720', '']] },
+  network: { title: 'Wi-Fi / Network', rail: 0, at: 2, note: 'WPA2. You’ll need the password', rows: [
+    ['Connection', 'Ethernet', 'Connected', 'on'], ['', 'Wi-Fi', 'On'],
+    ['Available networks', 'Living Room', 'Password', 'bars4'], ['', 'Upstairs', 'Password', 'bars3'], ['', 'Guest', 'Open', 'bars2'], ['', 'Scan for networks', '']] },
+  bluetooth: { title: 'Bluetooth', rail: 1, at: 2, note: 'Paired, but not in range right now', rows: [
+    ['Radio', 'Bluetooth', 'On'], ['Paired devices', 'TV remote', 'Connected', 'on'], ['', 'Headphones', 'Offline', 'idle'],
+    ['Discovered devices', 'Game controller', 'Pair', 'idle'], ['', 'Search for devices', '']] },
+}
+const bars = n => `<span class="row" style="gap:3px;align-items:flex-end">${[6, 9, 12, 15].map((h, i) => `<i style="width:3px;height:${h}px;border-radius:2px;background:currentColor;opacity:${i < n ? 1 : .25}"></i>`).join('')}</span>`
+function row([, label, value, extra = ''], focused, lead) {
+  const value_ = extra === 'meter' ? `<span class="row" style="gap:14px">${meter(190, .45, focused ? (lead === 'B' ? 'ink' : 'you') : 'you')}<span>${value}</span></span>` : value
+  const tail = extra.startsWith('bars') ? bars(+extra[4]) : extra === 'on' || extra === 'current' ? '<i class="mark"></i>' : extra === 'idle' ? '<i class="mark off"></i>' : ''
+  return `<div class="r ${focused ? 'f' : ''}">${focused && lead === 'A' ? ring() : ''}${icons[extra] ? icon(extra) : ''}<span class="t">${label}</span><span class="grow"></span><span class="${extra === 'meter' ? '' : 'mute'} ${lead === 'C' && focused ? 't' : ''}">${value_}</span>${tail}</div>`
+}
+
+const clock = '<span style="font-size:20px;color:var(--text)">9:41 PM</span>'
+const tools = '<span class="row" style="gap:22px;color:var(--muted)">' + icon('settings') + icon('power') + '</span>'
+const bar = left => `<div class="abs row" style="left:56px;right:56px;top:34px;height:32px">${left}<span class="grow"></span>${tools}</div>`
+
+// ---- Home
+const home = {
+  A: (sel = 0, menu = '') => bar(clock) + `<div class="abs row" style="left:56px;top:262px;gap:26px">${apps.map((a, n) => `
+      <div style="width:206px;position:relative"><div class="${n === sel ? 'f' : ''}" style="height:138px;display:grid;place-items:center;border-radius:8px;border:1px solid ${n === sel ? 'transparent' : 'var(--hair)'};position:relative;opacity:${n === sel ? 1 : .72}">${n === sel ? ring() : ''}${art(n, 64)}</div>
+      <div class="row small" style="gap:8px;margin-top:12px;color:${n === sel ? 'var(--text)' : 'var(--muted)'}">${a[0]}${a[3] ? '<i class="mark"></i>' : ''}</div></div>`).join('')}</div>` + menu,
+  B: (sel = 0, menu = '') => `<div class="abs" style="inset:0;background:radial-gradient(900px 480px at 50% 112%, ${apps[sel][1]}2e, transparent)"></div>` + bar('') +
+    at(56, 112, `<div style="font-size:92px;line-height:96px;color:var(--text);font-weight:300">9:41</div><div class="mute" style="margin-top:8px">Thursday, December 24</div>`) +
+    `<div class="abs" style="left:0;right:0;bottom:48px;display:flex;justify-content:center"><div class="plate row" style="padding:14px;gap:8px;border-radius:22px">${apps.map((a, n) => `
+      <div class="${n === sel ? 'f' : ''}" style="width:156px;height:136px;border-radius:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px">${n === sel ? `<div style="background:#131316;border-radius:12px;padding:6px">${art(n, 52)}</div>` : art(n, 60)}<span class="row small" style="gap:7px">${a[0]}${a[3] ? `<i class="mark" style="${n === sel ? 'background:#4a6da3' : ''}"></i>` : ''}</span></div>`).join('')}</div></div>` + menu,
+  C: (sel = 0, menu = '') => bar('') + at(56, 34, cv('clock', 250, 62, '9:41')) +
+    `<div class="abs" style="left:56px;top:178px;width:520px">${apps.map((a, n) => `<div class="r ${n === sel ? 'f' : ''}" style="height:${n === sel ? 92 : 72}px;font-size:${n === sel ? 28 : 21}px;${n === sel ? '' : 'color:var(--muted)'}"><span class="t row" style="gap:20px;padding-block:${n === sel ? 6 : 0}px">${art(n, n === sel ? 52 : 34)}${a[0]}</span><span class="grow"></span>${a[3] ? '<i class="mark"></i>' : ''}</div>`).join('')}</div>` +
+    (menu || at(700, 168, cv('icon', 460, 400, sel))),
+}
+const held = ['Open', 'Close', 'Relaunch']
+const video = `<div class="abs" style="inset:0;background:linear-gradient(#0e1a33,#38496e 46%,#c98f63 63%,#26201f 64%)"></div>
+  <svg class="abs" style="inset:0" width="1280" height="720" viewBox="0 0 1280 720"><circle cx="980" cy="150" r="46" fill="#f3ead2"/><path d="M0 470 190 330l150 120 200-190 230 220 170-130 340 170v230H0z" fill="#25304a"/><path d="M0 560q320-90 640-20t640-30v210H0z" fill="#dfe6f0"/><path d="M0 640q400-80 760-10t520-30v120H0z" fill="#b9c5d8"/><path d="M430 420h210v150H430z" fill="#5a2f28"/><path d="m405 425 130-92 130 92z" fill="#eef2f8"/><path d="M465 455h42v42h-42zM562 455h42v42h-42z" fill="#ffd37a"/><path d="m900 590 55-190 55 190zM1040 600l42-150 42 150zM240 600l45-160 45 160z" fill="#1d3a35"/></svg>`
+
+// ---- Settings lists
+const sheet = {
+  A(d) {
+    let y = 150
+    const body = d.rows.map((r, n) => {
+      const focused = n === d.at, top = y += r[0] && n ? 18 : 0
+      y += 54
+      return (r[0] ? at(56, top + 17, r[0], 'width:190px', 'small mute') : '') + at(250, top, row(r, focused, 'A'), 'width:600px') +
+        (focused ? `<div class="lead" style="left:856px;top:${top + 26}px;width:46px"></div>` + at(910, top + 10, d.note, 'padding:7px 12px;border-radius:8px;max-width:320px', 'plate small') : '')
+    }).join('')
+    return bar(`<span class="row" style="gap:10px"><span class="mute row" style="gap:10px">${icon('back')}${d.title === 'Settings' ? 'Home' : 'Settings'}</span><span class="off">/</span><span style="color:var(--text)">${d.title}</span></span>`) + body
+  },
+  B(d) {
+    return `<div class="abs" style="inset:0;opacity:.3">${home.B()}</div>` + `<div class="abs" style="inset:0;display:grid;place-items:center"><div class="plate" style="width:660px;padding:14px;border-radius:22px">
+      <div class="row" style="padding:8px 18px 12px;gap:12px"><span class="mute">${icon('back')}</span><span style="font-size:22px">${d.title}</span></div>
+      ${d.rows.map((r, n) => (r[0] ? `<div class="small mute" style="padding:${n ? 12 : 2}px 18px 4px">${r[0]}</div>` : '') + row(r, n === d.at, 'B')).join('')}</div></div>`
+  },
+  C(d) {
+    const top = d.rail === undefined, rail = lists.settings.rows, open = top ? d.at : d.rail
+    const right = top ? [['Display', 'Resolution', '3840 × 2160'], ['', 'Refresh rate', '24 Hz'], ['', 'Interface scale', '300%']] : d.rows
+    return at(56, 34, cv('clock', 120, 32, '9:41')) + at(56, 150, rail.map((r, n) => `<div class="r ${top && n === open ? 'f' : ''}" style="${n === open ? 'color:var(--text)' : 'color:var(--muted)'}"><span class="t row" style="gap:14px">${icon(r[3])}${r[1]}</span><span class="grow"></span>${!top && n === open ? '<i class="mark you"></i>' : ''}</div>`).join(''), 'width:300px') +
+      at(396, 60, '', 'width:1px;height:600px;background:var(--hair)') +
+      at(436, 60, `<div style="font-size:28px;line-height:36px;color:var(--text)">${top ? 'Display' : d.title}</div><div class="mute small" style="margin-top:4px">${d.note}</div>`) +
+      at(436, 138, right.map((r, n) => (r[0] ? `<div class="small mute" style="padding:${n ? 16 : 8}px 20px 4px">${r[0]}</div>` : '') + row(r, !top && n === d.at, 'C')).join(''), `width:780px;${top ? 'opacity:.6' : ''}`)
+  },
+}
+
+// ---- Questions, with Back focused as Tivi does today
+function ask(dir, title, detail, buttons, timer) {
+  const btns = buttons.map((b, n) => `<div class="btn ${n ? '' : 'f'}">${!n && dir === 'A' ? ring() : ''}<span class="t">${b}</span></div>`).join('')
+  if (dir === 'A') return bar(`<span class="row mute" style="gap:10px">${icon('back')}${timer ? 'Display' : 'Power'}</span>`) + at(250, 250, `<div style="font-size:28px;line-height:36px;color:var(--text)">${title}</div><div class="mute" style="margin:8px 0 ${timer ? 18 : 34}px">${detail}</div>${timer ? `<div style="margin-bottom:30px">${meter(420, timer, 'sys')}</div>` : ''}<div class="row" style="gap:18px;margin-left:-18px">${btns}</div>`)
+  if (dir === 'B') return `<div class="abs" style="inset:0;opacity:.3">${home.B()}</div><div class="abs" style="inset:0;display:grid;place-items:center"><div class="plate" style="width:520px;padding:30px;border-radius:22px"><div style="font-size:24px;line-height:32px">${title}</div><div class="mute" style="margin:8px 0 24px">${detail}</div>${timer ? `<div style="height:4px;border-radius:2px;background:#303239;margin-bottom:24px"><div style="width:${timer * 100}%;height:4px;border-radius:2px;background:var(--sys)"></div></div>` : ''}<div class="row" style="gap:10px">${btns.replace(/class="btn/g, 'style="flex:1" class="btn')}</div></div></div>`
+  return mid(150, timer ? cv('count', 230, 130, '12') : cv('glyph', 130, 130, 'power')) + mid(326, `<div style="font-size:28px;line-height:36px;color:var(--text)">${title}</div><div class="mute">${detail}</div><div class="row" style="gap:18px;margin-top:26px">${btns}</div>`)
+}
+
+// ---- Wi-Fi password
+function keys(dir) {
+  const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl-', 'zxcvbnm._@'], w = 62, h = 52
+  const key = (k, focused, wide = w) => `<div class="key ${focused ? 'f' : ''}" style="position:relative;width:${wide}px;height:${h}px;display:grid;place-items:center;border-radius:9px;${dir === 'B' && !focused ? 'background:#222328' : ''}">${focused && dir === 'A' ? ring() : ''}<span class="t" style="${dir === 'C' ? 'margin:0' : ''}">${k}</span></div>`
+  const pad = rows.map(r => `<div class="row" style="gap:6px">${[...r].map(k => key(k, k === 'h')).join('')}</div>`).join('') +
+    `<div class="row" style="gap:6px">${[['Shift', 84], ['#+=', 84], ['Space', 176], ['Delete', 96], ['Show', 84], ['<span class="off">Connect</span>', 120]].map(([k, x]) => key(k, false, x)).join('')}</div>`
+  const board = `<div style="display:grid;gap:6px;color:var(--soft)">${pad}</div>`
+  const typed = `<span class="row" style="gap:8px;height:24px">${'<i class="mark you"></i>'.repeat(7)}<i style="width:2px;height:22px;background:var(--you)"></i></span>`
+  if (dir === 'A') return bar(`<span class="row mute" style="gap:10px">${icon('back')}Wi-Fi / Network</span>`) + at(56, 167, 'Password', '', 'small mute') + at(250, 128, `<div style="color:var(--text);margin-bottom:12px">Living Room</div><div class="row" style="width:674px;padding:12px 0;border-bottom:1px solid var(--line);margin-bottom:24px">${typed}<span class="grow"></span><span class="off small">At least 8 characters</span></div>${board}`)
+  if (dir === 'B') return `<div class="abs" style="inset:0;opacity:.3">${home.B()}</div><div class="abs" style="inset:0;display:grid;place-items:center"><div class="plate" style="padding:26px;border-radius:22px"><div class="row" style="font-size:22px;gap:12px"><span class="mute">${icon('back')}</span>Password for Living Room</div><div class="row" style="background:#050506;border-radius:10px;padding:14px 16px;margin:16px 0">${typed}<span class="grow"></span><span class="off small">At least 8 characters</span></div>${board}</div></div>`
+  return at(56, 52, icon('back'), '', 'mute') + mid(56, `<div class="mute">Password for Living Room</div>`) + mid(94, cv('typed', 420, 44, 7)) + mid(142, '<span class="off small">At least 8 characters</span>') + mid(196, board)
+}
+
+// ---- Things that appear over apps
+const notes = [['Headphones connected', 'Sound is playing there now', 'sys', 'audio'], ['Updates available', '12 packages. Nothing installs by itself', 'sys', 'update'], ['Wi-Fi dropped', 'Living Room stopped responding', 'fail', 'network']]
+const level = {
+  A: at(56, 640, `<span class="row small" style="gap:14px">Volume ${meter(220, .45, 'you')} 45%</span>`, 'padding:9px 14px;border-radius:8px', 'plate'),
+  B: `<div class="abs plate" style="right:40px;top:180px;width:64px;height:360px;border-radius:20px;display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 0"><span class="small">45</span><div style="flex:1;width:8px;border-radius:4px;background:#303239;display:flex;align-items:flex-end"><div style="width:8px;height:45%;border-radius:4px;background:var(--you)"></div></div>${icon('audio')}</div>`,
+  C: mid(28, `<div class="plate row" style="border-radius:21px;height:42px;padding:0 18px;gap:14px">${cv('level', 230, 26, .45)}<span class="small">45%</span></div>`),
+}
+const notices = {
+  A: `<div class="abs" style="left:56px;bottom:48px;display:grid;gap:8px;justify-items:start">${notes.map(n => `<div class="plate row small" style="padding:9px 14px;border-radius:8px;gap:11px"><i class="mark ${n[2]}"></i>${n[0]}<span class="mute">${n[1]}</span></div>`).join('')}</div>`,
+  B: `<div class="abs" style="right:40px;top:36px;width:400px;display:grid;gap:10px">${notes.map(n => `<div class="plate row" style="padding:14px 18px;gap:16px"><span style="color:var(--${n[2]})">${icon(n[3])}</span><div>${n[0]}<div class="mute small">${n[1]}</div></div></div>`).join('')}</div>`,
+  C: mid(28, wave('fail') + sayPlate(`Wi-Fi dropped<div class="mute small">Living Room stopped responding</div>`, 'text-align:center') + '<div class="plate small mute" style="padding:4px 12px;border-radius:9px">2 more</div>'),
+}
+const problem = {
+  A: home.A(3) + at(500, 508, '', 'width:2px') + `<div class="abs" style="left:752px;top:452px;height:38px;width:2px;background:radial-gradient(circle,var(--fail) 1px,transparent 1.2px) 0 0/2px 3.6px"></div>` + at(752, 494, '<span class="row" style="gap:11px"><i class="mark fail"></i>Spotify didn’t open. Press OK to try again.</span>', 'padding:9px 14px;border-radius:8px', 'plate small'),
+  B: home.B(3) + `<div class="abs plate row" style="right:40px;top:88px;width:400px;padding:14px 18px;gap:16px"><i class="mark fail"></i><div>Spotify didn’t open<div class="mute small">Press OK to try again</div></div></div>`,
+  C: home.C(3) + mid(28, wave('fail') + sayPlate('Spotify didn’t open. Press OK to try again.')),
+}
+const heard = '<span class="mute">You said</span>&ensp;Find a Christmas movie', reply = 'I found Home Alone in your Plex library. Press OK to play it.'
+const voice = {
+  A: `<div class="abs" style="left:56px;bottom:48px;display:grid;gap:8px;justify-items:start">${wave('work')}<div class="plate small" style="padding:9px 14px;border-radius:8px">${heard}</div>${sayPlate(reply)}</div>`,
+  B: `<div class="abs plate" style="left:50%;bottom:44px;width:820px;margin-left:-410px;padding:20px 24px;border-radius:22px"><div class="row" style="gap:18px"><div class="grow"><div class="small">${heard}</div><div style="font-size:21px;line-height:28px;margin-top:6px">${reply}</div></div>${wave('work')}</div></div>`,
+  C: mid(28, wave('work') + `<div class="plate small" style="padding:5px 12px;border-radius:9px">${heard}</div>` + sayPlate(reply)),
+}
+const holdMenu = {
+  A: home.A(0, `<div class="lead" style="display:none"></div>` + at(56, 458, held.map((h, n) => `<div class="r ${n ? '' : 'f'}" style="height:46px;border:0">${n ? '' : ring()}${h}</div>`).join(''), 'width:206px')),
+  B: home.B(0, at(236, 316, held.map((h, n) => `<div class="r ${n ? '' : 'f'}" style="height:46px">${h}</div>`).join(''), 'width:200px;padding:8px;border-radius:16px', 'plate')),
+  C: home.C(0, at(660, 178, `<div class="small mute" style="padding:0 20px 8px">Plex is open</div>` + held.map((h, n) => `<div class="r ${n ? '' : 'f'}" style="height:62px;font-size:22px"><span class="t">${h}</span></div>`).join(''), 'width:360px')),
+}
+
+const all = f => ({ A: f('A'), B: f('B'), C: f('C') })
+const list = name => all(d => sheet[d](lists[name]))
+const screens = [
+  ['Home', all(d => home[d]())],
+  ['Hold OK on an app', holdMenu],
+  ['Settings', list('settings')],
+  ['Audio', list('audio')],
+  ['Display: choose a resolution', list('resolution')],
+  ['Display: keep changes?', all(d => ask(d, 'Keep 2560 × 1440?', 'Goes back to 3840 × 2160 in 12 seconds', ['Back', 'Keep changes'], .8))],
+  ['Wi-Fi / Network', list('network')],
+  ['Wi-Fi password', all(keys)],
+  ['Bluetooth', list('bluetooth')],
+  ['Power: confirm', all(d => ask(d, 'Shut down?', 'Open apps will close', ['Back', 'Shut Down']))],
+  ['Volume, over a movie', all(d => video + level[d])],
+  ['Notifications, over a movie', all(d => video + notices[d])],
+  ['Problem on Home', problem],
+  ['Voice agent, over a movie', all(d => video + voice[d])],
+]
+
+// ---- Dots
+const tones = { you: '250,245,235', sys: '179,199,230', fail: '255,122,105', ink: '30,30,34' }
+const digits = { 0: [14, 17, 19, 21, 25, 17, 14], 1: [4, 12, 4, 4, 4, 4, 14], 2: [14, 17, 1, 2, 4, 8, 31], 4: [2, 6, 10, 18, 31, 2, 2], 9: [14, 17, 17, 15, 1, 2, 12], ':': [0, 4, 4, 0, 4, 4, 0] }
+function dot(g, x, y, r, tone, alpha) { g.fillStyle = `rgba(${tones[tone]},${alpha})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill() }
+function paint(c, t) {
+  const g = c.getContext('2d'), w = c.width / 2, h = c.height / 2, a = c.dataset.arg
+  g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, w, h)
+  const kind = c.dataset.kind
+  if (kind === 'wave') {
+    const tone = { voice: 'you', work: 'sys', fail: 'fail' }[a]
+    for (let x = 6; x < w - 4; x += 2.6) for (let j = -4; j <= 4; j++) {
+      const dy = j * 2.6, p = x / w * 10 - t * 4, amp = a === 'fail' ? 0 : 5
+      const near = v => Math.exp(-(((dy - v) / 1.7) ** 2))
+      const power = Math.max(near(amp * Math.sin(p)), near(-amp * Math.sin(p)) * .55)
+      dot(g, x, h / 2 + dy, .65 + .45 * power, tone, .08 + .87 * power)
+    }
+  } else if (kind === 'meter') {
+    const [v, tone] = a.split(','), n = Math.floor(w / 5)
+    for (let i = 0; i < n; i++) { const on = i / n < +v; dot(g, 2.5 + i * 5, h / 2, on ? 1.7 : 1.1, tone, on ? .95 : .35) }
+  } else if (kind === 'level') {
+    for (let x = 2; x < w; x += 5) for (let j = -2; j <= 2; j++) { const on = x / w < +a; dot(g, x, h / 2 + j * 5, on ? 1.7 : 1, 'you', on ? 1 - Math.abs(j) * .2 : .2) }
+  } else if (kind === 'clock' || kind === 'count') {
+    const p = h / 7.4; let x = p / 2
+    for (const ch of a) { const cols = ch === ':' ? [2] : [0, 1, 2, 3, 4]
+      for (let y = 0; y < 7; y++) cols.forEach((col, i) => { const on = digits[ch][y] >> (4 - col) & 1; if (ch !== ':' || on) dot(g, x + i * p, p / 2 + y * p, on ? p * .36 : p * .13, kind === 'count' ? 'sys' : 'you', on ? .95 : .22) })
+      x += (cols.length + 1) * p }
+  } else if (kind === 'typed') {
+    for (let i = 0; i < 16; i++) dot(g, 20 + i * 25, h / 2, i < +a ? 5 : 2, 'you', i < +a ? 1 : .3)
+  } else {
+    // An icon resampled as dots.
+    const img = c._img
+    if (!img) {
+      const src = kind === 'icon' ? `<svg xmlns="http://www.w3.org/2000/svg" width="66" height="66" viewBox="0 0 100 100">${apps[a][2]}</svg>` : `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round">${icons[a]}</svg>`
+      const i = c._img = new Image(); i.onload = () => { i.ready = true; paint(c, 0) }; i.src = 'data:image/svg+xml,' + encodeURIComponent(src); return
+    }
+    if (!img.ready) return
+    const n = img.width, o = new OffscreenCanvas(n, n), q = o.getContext('2d'); q.drawImage(img, 0, 0)
+    const d = q.getImageData(0, 0, n, n).data, p = h / n
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const k = (y * n + x) * 4, al = d[k + 3] / 255, px = (w - h) / 2 + (x + .5) * p, py = (y + .5) * p
+      if (al > .1) { g.fillStyle = kind === 'icon' ? `rgba(${d[k]},${d[k + 1]},${d[k + 2]},${al * .9})` : `rgba(250,245,235,${al})`; g.beginPath(); g.arc(px, py, p * .36 * al, 0, 7); g.fill() } }
+  }
+}
+
+// ---- Viewer
+const main = document.querySelector('main'), big = document.getElementById('big'), dirs = ['A', 'B', 'C'], names = { A: 'Callout', B: 'Plate', C: 'Scope' }
+const fill = (frame, s, d) => { frame.innerHTML = `<div class="tv ${d}">${screens[s][1][d]}</div>`; frame.querySelectorAll('canvas').forEach(c => paint(c, 1)); fit(frame) }
+const fit = frame => { if (frame.firstChild) frame.firstChild.style.transform = `scale(${frame.clientWidth / 1280})` }
+main.innerHTML = screens.map(([name], s) => `<h2>${s + 1}. ${name}</h2><div class="cols">${dirs.map(d => `<button class="frame" data-s="${s}" data-d="${d}" aria-label="${name}, ${names[d]}"></button>`).join('')}</div>`).join('')
+main.querySelectorAll('.frame').forEach(f => { fill(f, +f.dataset.s, f.dataset.d); f.onclick = () => open(+f.dataset.s, f.dataset.d) })
+let now = null
+function open(s, d) {
+  now = [s, d]; big.classList.add('on'); fill(big.querySelector('.frame'), s, d); history.replaceState(null, '', `#${s + 1}${d}`)
+  big.querySelector('nav').innerHTML = `<button data-go="up">Previous</button><span>${s + 1}. ${screens[s][0]}</span><button data-go="down">Next</button>${dirs.map(x => `<button data-dir="${x}" aria-pressed="${x === d}">${x}. ${names[x]}</button>`).join('')}<button data-go="close">Close</button>`
+}
+function close() { now = null; big.classList.remove('on'); history.replaceState(null, '', '#') }
+function go(way) {
+  const [s, d] = now, i = dirs.indexOf(d)
+  if (way === 'close') close()
+  else if (way === 'up' || way === 'down') open((s + (way === 'up' ? screens.length - 1 : 1)) % screens.length, d)
+  else open(s, dirs[(i + (way === 'left' ? 2 : 1)) % 3])
+}
+big.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b) b.dataset.dir ? open(now[0], b.dataset.dir) : go(b.dataset.go) }
+addEventListener('keydown', e => { const way = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'close' }[e.key]; if (now && way) { e.preventDefault(); go(way) } })
+addEventListener('resize', () => document.querySelectorAll('.frame').forEach(fit))
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+;(function tick(ms) { if (now && !still) big.querySelectorAll('canvas[data-kind=wave]').forEach(c => paint(c, ms / 1000)); requestAnimationFrame(tick) })(0)
+const link = location.hash.match(/^#(\d+)([ABC])$/); if (link && screens[link[1] - 1]) open(link[1] - 1, link[2])
+</script>
+</html>

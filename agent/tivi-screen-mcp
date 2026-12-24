@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Run computer-use-mcp, taking Tivi's overlay off screen while it looks."""
+import json, subprocess, sys, threading
+
+LOOKS = {"capture", "wait_for_change"}
+waiting, lock = set(), threading.Lock()
+
+
+def overlay(method):
+    name = "io.github.rfhold.Tivi.Overlay"
+    subprocess.run(["busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, method],
+                   capture_output=True)
+
+
+def parse(line):
+    try:
+        message = json.loads(line)
+        return message if isinstance(message, dict) else {}
+    except ValueError:
+        return {}
+
+
+def requests():
+    for line in sys.stdin.buffer:
+        message = parse(line)
+        params = message.get("params")
+        if message.get("method") == "tools/call" and isinstance(params, dict) and params.get("name") in LOOKS:
+            with lock:
+                waiting.add(json.dumps(message.get("id")))
+            overlay("Hide")
+        server.stdin.write(line)
+        server.stdin.flush()
+    server.stdin.close()
+
+
+server = subprocess.Popen(["/usr/bin/computer-use-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+threading.Thread(target=requests, daemon=True).start()
+for line in server.stdout:
+    key = json.dumps(parse(line).get("id")) if waiting else None
+    with lock:
+        looked = key in waiting
+        waiting.discard(key)
+        done = looked and not waiting
+    if done:
+        overlay("Unhide")
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+if waiting:
+    overlay("Unhide")
+sys.exit(server.wait())

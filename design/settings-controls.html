@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tivi · Settings &amp; Power controls</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #c4c7cd; background: #101115; font: 16px system-ui, sans-serif }
+  button, select { font: inherit; color: inherit }
+  button, select { border: 1px solid #303239; border-radius: 8px; background: #181a20; padding: .65em .9em }
+  button { cursor: pointer }
+  button:focus-visible, select:focus-visible { outline: 2px solid #bdc3ce; outline-offset: 3px }
+  header { padding: 24px clamp(16px, 4vw, 56px) 16px; border-bottom: 1px solid #292b31 }
+  h1 { margin: 0; font-size: clamp(24px, 4vw, 36px); font-weight: 630 }
+  header p { margin: 6px 0 16px; color: #a4a8b1 }
+  .picker { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
+  .picker label { display: inline-flex; gap: 8px; align-items: center }
+  main { padding: 20px clamp(12px, 3vw, 44px) 40px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)) }
+  article { min-width: 0; border: 1px solid #303239; border-radius: 14px; overflow: hidden; background: #17191e }
+  .caption { padding: 12px 16px; display: grid; gap: 4px }
+  .caption strong { font-weight: 650; color: #e3e5e9 }
+  .caption span, small { color: #9599a2 }
+  .screen { position: relative; min-height: 360px; padding: 62px clamp(14px, 4vw, 50px) 20px; background: #000 }
+  .back { position: absolute; top: 12px; left: 12px; padding: 6px 10px; font-size: 13px }
+  .path { font: 11px ui-monospace, monospace; color: #9599a2; letter-spacing: .06em; margin-bottom: 4px }
+  h2 { font-size: 25px; font-weight: 550; margin: 0 0 12px }
+  .context { margin: -4px 0 12px; font-size: 13px; color: #9599a2 }
+  .controls { display: grid; gap: 5px }
+  .item { min-width: 0; min-height: 39px; display: grid; grid-template-columns: 19px minmax(0, 1fr) auto; gap: 9px; align-items: center; text-align: left; padding: 6px 9px; border: 1px solid transparent; background: #101114 }
+  .item.selected, .back.selected { background: #202329; color: #edf0f4 }
+  .item svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; color: #aab0bb }
+  .item b { font-size: 14px; font-weight: 550 }
+  .item small { display: block; font-size: 11px }
+  .value { text-align: right; font-size: 12px; color: #b5bac4 }
+  .danger .value { color: #e49a9f }
+  .tiles .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .tiles .item { grid-template-columns: 1fr; align-content: center; min-height: 74px }
+  .tiles .value { text-align: left }
+  .rail .controls { grid-template-columns: minmax(0,1fr) minmax(0,.8fr); align-items: start }
+  .rail .item { grid-column: 1; grid-template-columns: 18px minmax(0,1fr) }
+  .rail .value, .rail .item small, .spotlight .item small { display: none }
+  .detail { padding: 12px; border: 1px solid #272a30; border-radius: 9px; display: grid; gap: 7px; min-height: 85px; font-size: 13px }
+  .rail .detail { grid-column: 2; grid-row: 1 / span 8 }
+  .spotlight .detail { grid-column: 1 / -1; grid-row: 1; min-height: 88px }
+  .spotlight .controls { grid-template-columns: repeat(auto-fit, minmax(min(100%, 82px),1fr)); gap: 5px }
+  .spotlight .item { grid-template-columns: 1fr; justify-items: start }
+  .spotlight .value { display: none }
+  .segments .item { background: transparent; border-bottom-color: #222429; border-radius: 0 }
+  .segments .item.selected { background: #202329; border-radius: 8px }
+  .segments .value { padding: 5px 8px; background: #262932; border-radius: 6px }
+  .segments .meter { height: 4px; background: #30343c; margin: 5px 0 }
+  .segments .meter i { height: 100%; display: block; background: #a7acb7 }
+  .grouped .group { margin: 6px 0 0; color: #9599a2; font-size: 11px; text-transform: uppercase; letter-spacing: .09em }
+  .grouped .item { border-radius: 4px; min-height: 34px }
+  .notice { margin: 10px 0 0; min-height: 1.3em; font-size: 12px; color: #b5bac4 }
+  @media (max-width: 430px) { .screen { padding-inline: 12px } .rail .controls { grid-template-columns: minmax(0,1fr) minmax(0,.9fr) } }
+</style>
+<header>
+  <h1>Settings &amp; Power controls</h1>
+  <p>Ink OLED · Six control layouts per menu · Demo values only</p>
+  <div class="picker">
+    <label for="page">Menu <select id="page"></select></label>
+    <label for="variant">Layout <select id="variant"></select></label>
+    <button id="reset" type="button">Reset demo</button>
+  </div>
+</header>
+<main id="gallery" aria-label="Control previews"></main>
+<script>
+const icons = {
+  network:"M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-4 8 0M12 20h.01",
+  bluetooth:"M12 3v18l6-5L6 7m6-4 6 5-12 9",
+  display:"M3 5h18v13H3zM8 21h8",
+  audio:"M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q5 6 0 12",
+  update:"M20 7A9 9 0 1 0 21 14M20 3v5h-5",
+  sleep:"M17 18A8 8 0 0 1 7 7a8 8 0 1 0 10 11z",
+  shutdown:"M12 3v9M7 6a8 8 0 1 0 10 0",
+  adjust:"M4 7h16M4 17h16M8 4v6m8 4v6",
+  check:"m5 12 4 4L19 6",
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name] || icons.adjust}"/></svg>`;
+const layouts = [
+  ["rows","01 · Value rows","Full-width controls with status on the right."],
+  ["tiles","02 · Icon tiles","Large targets in a two-column grid."],
+  ["rail","03 · Detail rail","A compact list with a separate detail panel."],
+  ["segments","04 · Inline controls","Value chips and a volume meter inside the rows."],
+  ["grouped","05 · Grouped controls","Related items share a labeled section."],
+  ["spotlight","06 · Spotlight","A large readout above a short strip of controls."],
+];
+const pages = {
+  settings:"Settings", network:"Wi-Fi / Network", bluetooth:"Bluetooth", display:"Display", audio:"Audio",
+  update:"Update", power:"Power", sleep:"Sleep confirmation", restart:"Restart confirmation", shutdown:"Shut Down confirmation",
+};
+const power = {sleep:"Sleep", restart:"Restart", shutdown:"Shut Down"};
+const picon = {sleep:"sleep", restart:"update", shutdown:"shutdown"};
+const initial = () => ({wifi:true, ssid:"", bt:true, paired:false, resolution:0, refresh:0, scale:0,
+  output:0, volume:40, muted:false, channel:0, checked:false, staged:false});
+const state = Object.fromEntries(layouts.map(([id]) => [id, initial()]));
+const row = (id, label, glyph, value, group, detail, extra = {}) => ({id, label, glyph, value, group, detail, ...extra});
+function controls(page, s) {
+  switch (page) {
+    case "settings": return ["network","bluetooth","display","audio","update"].map(id =>
+      row(id,pages[id],id,"›",["network","bluetooth"].includes(id) ? "Connectivity" : "Device",{
+        network:"Ethernet, Wi-Fi and available networks.", bluetooth:"Pair and manage nearby devices.",
+        display:"Resolution, refresh rate and interface scale.", audio:"Output, volume and mute.",
+        update:"Version, release channel and update status.",
+      }[id],{go:id}));
+    case "network": return [
+      row("ethernet","Ethernet","network","Connected","Connection","Wired connection · 1 Gbps.",{read:true}),
+      row("wifi","Wi-Fi","network",s.wifi?"On":"Off","Connection","Toggle the Wi-Fi radio.",{act:() => {s.wifi=!s.wifi; if (!s.wifi) s.ssid="";}}),
+      ...["Living Room","Guest"].map((name,i) => row("ssid"+i,name,"network",s.ssid===name?"Connected":"Secured","Available networks",
+        s.wifi?"Select to simulate a connection.":"Turn Wi-Fi on to connect.",{read:!s.wifi,act:() => {s.ssid=name;}})),
+    ];
+    case "bluetooth": return [
+      row("bt","Bluetooth","bluetooth",s.bt?"On":"Off","Radio","Toggle the Bluetooth radio.",{act:() => {s.bt=!s.bt; if (!s.bt) s.paired=false;}}),
+      row("remote","TV Remote","bluetooth",s.bt?"Connected":"Offline","Paired devices","Paired input device · 82% battery.",{read:true}),
+      row("pair","Wireless Headphones","bluetooth",s.paired?"Paired":"Pair","Nearby devices",s.bt?"Select to pair or forget the demo headphones.":"Turn Bluetooth on to pair.",{read:!s.bt,act:() => {s.paired=!s.paired;}}),
+    ];
+    case "display": return [
+      row("resolution","Resolution","display",["3840 × 2160","1920 × 1080"][s.resolution],"HDMI output","Change the demo output resolution.",{act:() => {s.resolution=1-s.resolution;}}),
+      row("refresh","Refresh rate","display",["60 Hz","23.976 Hz"][s.refresh],"HDMI output","Choose a demo refresh rate.",{act:() => {s.refresh=1-s.refresh;}}),
+      row("scale","Interface scale","adjust",["200%","150%","100%"][s.scale],"Interface","Change the size of the interface.",{act:() => {s.scale=(s.scale+1)%3;}}),
+    ];
+    case "audio": return [
+      row("output","Output","audio",["Built-in audio","HDMI audio"][s.output],"Output","Choose the default output.",{act:() => {s.output=1-s.output;}}),
+      row("volume","Volume","adjust",`${s.volume}%`,"Level","Left and Right adjust volume in five-point steps.",{meter:s.volume,act:() => {s.volume=Math.min(100,s.volume+5);}}),
+      row("mute",s.muted?"Unmute":"Mute","audio",s.muted?"Muted":"Unmuted","Level","Toggle mute without changing volume.",{act:() => {s.muted=!s.muted;}}),
+    ];
+    case "update": return [
+      row("version","Tivi version","check","0.1.0","Installed","Demo version.",{read:true}),
+      row("channel","Release channel","adjust",["Stable","Preview"][s.channel],"Updates","Choose which releases to check.",{act:() => {s.channel=1-s.channel;s.checked=false;s.staged=false;}}),
+      row("check","Check for updates","update",s.checked?"Update available":"Check","Updates","Check the selected channel in this demo.",{act:() => {s.checked=true;}}),
+      row("install","Install update","update",s.staged?"Ready to restart":"0.1.1","Updates","Stage a demo update. No software changes.",{read:!s.checked||s.staged,act:() => {s.staged=true;}}),
+    ].filter(item => item.id!=="install" || s.checked);
+    case "power": return Object.keys(power).map(id => row(id,power[id],picon[id],"›","Power actions",
+      {sleep:"Pause this session without a full restart.",restart:"Close apps and restart the device.",shutdown:"Close apps and turn the device off."}[id],{go:id}));
+    default: return [row("confirm",power[page],picon[page],"Confirm","Confirmation","This preview never sends a power request.",{danger:true})];
+  }
+}
+const pageSelect = document.querySelector("#page");
+const variant = document.querySelector("#variant");
+const gallery = document.querySelector("#gallery");
+pageSelect.innerHTML = Object.entries(pages).map(([id,name])=>`<option value="${id}">${name}</option>`).join("");
+variant.innerHTML = '<option value="all">Compare all six</option>' + layouts.map(([id,name])=>`<option value="${id}">${name}</option>`).join("");
+const current = {};
+const notices = {};
+let preferred = "audio";
+pageSelect.value = preferred;
+function render(restore) {
+  gallery.replaceChildren();
+  for (const [id,name,description] of layouts) {
+    if (variant.value !== "all" && variant.value !== id) continue;
+    const page = current[id]?.page || pageSelect.value;
+    const confirm = page in power;
+    const items = controls(page,state[id]);
+    const selected = current[id]?.focus ?? (confirm ? "back" : items.find(item=>!item.read)?.id);
+    const active = items.find(item=>item.id===selected) || items[0];
+    const article = document.createElement("article");
+    article.dataset.layout = id;
+    const path = page==="settings" ? "Settings" : page==="power" || confirm ? "Power" : "Settings";
+    const title = confirm ? power[page]+"?" : page==="settings" ? "" : pages[page];
+    article.innerHTML = `<div class="caption"><strong>${name}</strong><span>${description}</span></div>
+      <section class="screen ${id}" aria-label="${name}: ${pages[page]}">
+      <button class="back${selected==="back"?" selected":""}" data-key="back">← Back</button>
+      <div class="path">${path}</div>${title?`<h2>${title}</h2>`:""}
+      ${confirm?'<p class="context">Select Back to cancel. This action only runs in the demo.</p>':""}
+      <div class="controls"></div><p class="notice" aria-live="polite">${notices[id] || ""}</p></section>`;
+    const list = article.querySelector(".controls");
+    const syntax = item => `<button class="item${selected===item.id?" selected":""}${item.danger?" danger":""}" data-key="${item.id}" ${item.read?"aria-disabled=\"true\"":""}>
+      ${icon(item.glyph)}<b>${item.label}${id==="rows" && item.go && page==="settings"?`<small>${item.detail}</small>`:""}</b><span class="value">${item.value}</span></button>`;
+    let group = "";
+    for (const item of items) {
+      if (id==="grouped" && group!==item.group) {
+        group=item.group;
+        list.insertAdjacentHTML("beforeend",`<p class="group">${group}</p>`);
+      }
+      list.insertAdjacentHTML("beforeend",syntax(item));
+      if (id==="segments" && "meter" in item) list.insertAdjacentHTML("beforeend",`<div class="meter" aria-hidden="true"><i style="width:${item.meter}%"></i></div>`);
+    }
+    if (id==="rail" || id==="spotlight") {
+      list.insertAdjacentHTML("beforeend",`<div class="detail"><strong>${active.label} · ${active.value==="›"?"":active.value}</strong><small>${active.detail}</small></div>`);
+      list.querySelector(".detail strong").textContent = active.value==="›" ? active.label : `${active.label} · ${active.value}`;
+    }
+    const switchTo = (next, focus) => {current[id] = {page:next,focus,last:undefined}; notices[id]=""; render({id,key:focus});};
+    const back = () => {
+      if (confirm) return switchTo("power",page);
+      if (page!=="settings" && page!=="power") return switchTo("settings",page);
+      notices[id] = "Top-level menu in this preview.";
+      render({id,key:"back"});
+    };
+    article.addEventListener("click", event => {
+      const key=event.target.closest("button")?.dataset.key;
+      if (key==="back") return back();
+      const item=items.find(entry=>entry.id===key);
+      if (!item || item.read) return;
+      if (item.go) return switchTo(item.go,item.go in power ? "back" : undefined);
+      if (item.danger) {
+        notices[id]=`${item.label} simulated. No device action occurred.`;
+        current[id]={page:"power",focus:page};
+        return render({id,key:page});
+      }
+      item.act?.();
+      notices[id]="";
+      current[id]={page,focus:key};
+      render({id,key});
+    });
+    article.addEventListener("keydown", event => {
+      const key=event.target.dataset.key;
+      if (!key) return;
+      if (event.key==="Escape") {event.preventDefault();return back();}
+      const options=items.filter(item=>!item.read).map(item=>item.id);
+      if (page==="audio" && key==="volume" && ["ArrowLeft","ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        state[id].volume=Math.max(0,Math.min(100,state[id].volume+(event.key==="ArrowLeft"?-5:5)));
+        current[id]={page,focus:key};
+        return render({id,key});
+      }
+      const index=Math.max(0,options.indexOf(key));
+      const next=({ArrowLeft:"back",ArrowRight:key==="back"?(current[id]?.last || options[0]):key,
+        ArrowUp:key==="back"?"back":options[Math.max(0,index-1)],
+        ArrowDown:key==="back"?"back":options[Math.min(options.length-1,index+1)]})[event.key];
+      if (!next) return;
+      event.preventDefault();
+      current[id]={page,focus:next,last:next==="back" && key!=="back"?key:current[id]?.last};
+      render({id,key:next});
+    });
+    gallery.append(article);
+    if (restore?.id===id) article.querySelector(`[data-key="${restore.key || selected}"]`)?.focus({preventScroll:true});
+  }
+}
+pageSelect.addEventListener("change",()=>{for(const [id] of layouts){delete current[id];delete notices[id];}render();});
+variant.addEventListener("change",()=>render());
+document.querySelector("#reset").addEventListener("click",()=>{for(const [id] of layouts){state[id]=initial();delete current[id];delete notices[id];}render();});
+render();
+</script>
+</html>

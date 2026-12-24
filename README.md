@@ -1,0 +1,45 @@
+# tivi
+
+Tivi is a fullscreen interface for Niri. The top bar shows the local time in 12-hour format, with Settings and Power icons on the right.
+
+The Scope look draws the clock, levels, focus, and large icons as fine dots on true black. Warm white marks where you are, cool blue is what Tivi reports, and coral is a problem. Settings keeps its categories on the left and opens each one on the right. Small windows use a single column instead. Only the agent’s annotations and activity indicators shimmer. See the [reskin study](design/reskin.html); Tivi uses direction C.
+
+Apps in the same D-Bus session can publish StatusNotifier icons. Tivi shows them just to the left of Settings and hides the tray when empty. The icons are display-only; they don't switch windows or show app menus.
+
+Home lists the native apps registered with Tivi and draws the current one’s icon beside the list. A blue dot at the end of a row means the app has a window open in the current Niri session. Tap Select to switch to the app or launch it. Hold Select for about half a second for **Open**, **Close**, or **Relaunch**. Close and Relaunch are available only while the app is open. They ask all matching windows to close normally; if any stay open, Tivi won’t launch another copy.
+
+To register a native app, add `X-Tivi-AppId=your.wayland.app.id` to the `[Desktop Entry]` section of its `.desktop` file in an XDG applications directory, such as `~/.local/share/applications/`. It must match the app's Wayland ID as reported by `niri msg --json windows`. The entry needs `Type=Application`, `Name`, and a launch command. Set `Icon` to a PNG or SVG icon name in hicolor, Adwaita, AdwaitaLegacy, Papirus, or Breeze. You can also use an absolute PNG or SVG path. Tivi also draws the icon large, in dots; set `X-Tivi-Color=#RRGGBB` to draw those dots in one color. On the MeLE, use the `tivi` account's application directory or a system-wide applications directory. Tivi launches the entry with `gio`.
+
+**Settings → Audio** shows the default PipeWire output, volume, and mute state. On the Volume row, Left and Right adjust the level by five percentage points without raising it above 100%. Mute and Unmute leave the volume unchanged. Press Escape to go back from Volume, or move to Mute and press Left to focus Back. Tivi uses WirePlumber’s `wpctl` in the user session and does not need elevated audio permissions.
+
+Choose **Output Device** to see the current output and switch to another PipeWire output. On supported built-in sound cards, the list also offers HDMI and analog stereo profile changes. Tivi uses `pactl` for output selection and does not need elevated permissions. Some apps need playback to restart before they use the new output.
+
+**Power** offers Sleep, Restart, and Shut Down when `systemd-logind` authorizes the current session. Choose an action to open its confirmation page. The page starts on **Back**. Select the named action again to proceed. Tivi does not bypass inhibitors or request admin authentication.
+
+- **Wi-Fi / Network** shows wired status and Wi-Fi controls. Choose **Scan for networks**. Select a nearby network. For WPA2 or WPA3 Personal, enter the password with the on-screen keys or a physical keyboard, then choose **Connect**. On a physical keyboard, press Shift+Space to enter a space. Space on its own acts as Select. Tivi masks the password and keeps it out of the trial profile. After the trial succeeds, NetworkManager saves a private profile and briefly reconnects Wi-Fi so the connection stays up after Tivi closes. Open networks also work. Wi-Fi setup uses NetworkManager with `wpa_supplicant`. Hidden networks, enterprise Wi-Fi, and captive portals are outside this setup flow. Tivi does not change Ethernet.
+- **Bluetooth** shows adapter and device status. Tivi uses BlueZ for discovery, supported pairing, and connections. If BlueZ requires an agent that is not available, Tivi reports the failure.
+- **Display** opens a list for Resolution, Refresh rate, and Interface scale. The list starts at the current value. Select a different value to preview it, or press Back to cancel. Choose **Keep changes** within 15 seconds. Otherwise, Tivi restores the previous setting. Back, Revert, and a normal window close also restore it. If the display disconnects, Tivi waits for the same display before it restores the setting. A crash can interrupt recovery. No choice edits the Niri config.
+- **Update** reports the Tivi version and checks for repository package updates with `checkupdates`. It never installs updates or changes release channels.
+
+On Home, use Up and Down to move through the apps, and Up from the first app to reach the toolbar. Use Left and Right to move along the toolbar. In menus, use Up and Down to move through the actions. Press Left to focus **Back**, which is the arrow beside the page title. Press Right to return to the last focused action. Enter and Space both work as Select. Press Escape to go back.
+In detailed settings, focus **Back** to browse read-only rows with Up and Down.
+A remote works if it sends equivalent keyboard events. Tivi also accepts the Linux `KEY_OK` remote button as Select. On the MeLE, the Niri bindings make Home return to Tivi and make Volume Up, Volume Down, and Mute work while another app has focus.
+Once another window has focus, press Alt+Tab to return to Tivi. The arrow keys only control Tivi while it has focus.
+
+## Voice agent
+
+On the MeLE, tap the remote's voice button, speak, and tap again to send. Hex transcribes the speech on the device, and `agent/tivi-voice` passes the text to an OpenCode agent. The agent can open Tivi apps, press keys, click, and type through `computer-use`. It has no shell or file access. Tap the button while the agent works to stop it. After 45 seconds without a second tap, Tivi discards the recording.
+
+Tell the agent how to behave, for example "from now on, keep answers short" or "make a skill called wind down". It saves preferences in `/var/lib/tivi/agent/AGENTS.md` and routines in `.opencode/skills/` beside it, and can edit nothing else. They apply from the next request, and deploys leave them alone. `agent/opencode.jsonc` holds the fixed prompt, model, and permissions. The conversation carries on between requests; after five quiet minutes, `tivi-voice` compacts it if it has grown past about 12,000 tokens.
+
+`tivi overlay` draws the agent's messages, outlines, and callouts above every app. It also shows the volume whenever the default output changes, and app notifications sent to `org.freedesktop.Notifications`. Notifications stack as toasts at the top right, up to four at once. Each stays about 4 seconds, or 8 if urgent. When more are waiting, the oldest leaves after 1.5 seconds. The overlay runs as its own user service, `tivi-overlay.service`, and never takes input. Its D-Bus name is `io.github.rfhold.Tivi.Overlay`; positions are physical pixels, as in a screen capture. `agent/tivi-screen-mcp` hides the overlay while the agent looks at the screen. The [first annotation study](design/agent-annotations.html) shows a heavier version of this look.
+
+The `agent` directory holds the scripts, the OpenCode configuration, and the user services. Run `deploy-files.sh` from a copy of that directory on the MeLE to install them, then restart the OpenCode service. Hex, OpenCode, `computer-use`, and the Niri bindings are set up separately.
+
+From a Niri session, run:
+
+```sh
+cargo run
+```
+
+Use Niri’s close-window shortcut (default `Mod+Q`) to exit.

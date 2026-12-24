@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tivi / Theme studies</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101116;color:#f4f3f7;font:15px/1.5 system-ui,sans-serif}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.lab{max-width:1440px;margin:auto;padding:24px clamp(14px,4vw,54px) 36px}
+.labhead,.tools,.bottom{display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px;justify-content:space-between}
+.labhead h1{font-size:23px;margin:0;letter-spacing:-.035em}
+.labhead p,.bottom{margin:0;color:#b2b1c0;font-size:13px}
+.labname{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
+.tools label{display:flex;align-items:center;gap:8px}
+select{background:#24252e;color:#fff;border:1px solid #545563;border-radius:7px;padding:7px}
+.tv{--bg:#131416;--panel:#202124;--text:#f8f5ef;--muted:#bab7b0;--pick:#faf4e9;--ink:#242119;--accent:#e2ccb0;--line:#393a3d;--r:12px;--glow:none;--font:system-ui;
+ position:relative;isolation:isolate;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:17px;overflow:hidden;min-height:clamp(520px,58vw,748px);margin:18px 0 12px;padding:clamp(22px,4vw,62px);font-family:var(--font),sans-serif}
+.tv[data-ink]{--bg:#090a0c;--panel:#17181c;--text:#f3f4f6;--muted:#abadb6;--pick:#35363c;--ink:#fff;--accent:#dedfe6;--line:#2b2d33;--r:10px}
+.tv[data-ink=ink-steel]{--bg:#090b10;--panel:#171c25;--pick:#2c3d56;--accent:#afccf5;--line:#293749}
+.tv[data-ink=ink-plum]{--bg:#0c090f;--panel:#201825;--pick:#45344e;--accent:#ddbcf4;--line:#372a40}
+.tv[data-ink=ink-rose]{--bg:#10090b;--panel:#24181d;--pick:#51313f;--accent:#fac0ce;--line:#402a32}
+.tv[data-ink=ink-bronze]{--bg:#0e0a08;--panel:#221a14;--pick:#503a2a;--accent:#f1c49f;--line:#3d3025}
+.tv[data-ink=ink-petrol]{--bg:#080d10;--panel:#142024;--pick:#244449;--accent:#a6dbdf;--line:#26383c}
+.tv[data-ink=ink-oled]{--bg:#000;--panel:#000;--text:#c4c7cd;--muted:#9599a2;--pick:#202329;--ink:#e2e5ea;--accent:#aeb8c6;--line:#272a30}
+.tv[data-theme=cinder]{--bg:#14100e;--panel:#231b17;--text:#fff3e9;--muted:#c8b2a5;--pick:#493226;--ink:#fff3e9;--accent:#efb28d;--line:#3a2b24;--r:12px;background:radial-gradient(ellipse at 88% 10%,#322018,transparent 63%),var(--bg)}
+.tv[data-theme=nocturne]{--bg:#0d0a13;--panel:#1a1424;--text:#f5efff;--muted:#bdb1cf;--pick:#302340;--ink:#fbf4ff;--accent:#dcbaf8;--line:#352840;--r:19px;background:radial-gradient(ellipse at 50% 0%,#261631,transparent 57%),var(--bg)}
+.tv[data-theme=slate]{--bg:#0c1017;--panel:#151d28;--text:#edf4ff;--muted:#a8b8ce;--pick:#27364b;--ink:#f3f8ff;--accent:#b5cfff;--line:#2a3647;--r:13px;background:linear-gradient(155deg,#121a27,var(--bg) 52%)}
+.tv[data-theme=velvet]{--bg:#201123;--panel:#35223c;--text:#fff3fa;--muted:#d5bcd6;--pick:#583358;--ink:#fff;--accent:#ffc0e7;--line:#604468;--r:24px;--font:system-ui;background:radial-gradient(ellipse at 34% 0%,#522742,transparent 66%),linear-gradient(150deg,#221027,#171327)}
+.tv button{border:0}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.clock{font-size:clamp(20px,3vw,34px);line-height:1;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.clock small{font-size:.47em;color:var(--muted);margin-left:4px}
+.topright{display:flex;gap:8px;align-items:center}
+.status{display:flex;gap:8px;color:var(--muted);padding-right:8px}
+.icon{width:1.15em;height:1.15em;display:inline-block;vertical-align:middle;flex:none}
+.control{position:relative;background:var(--panel);color:var(--text);border-radius:var(--r);text-align:left;transition:background .15s,color .15s,transform .15s;outline:none}
+.control:focus,.control[data-current]{background:var(--pick);color:var(--ink);box-shadow:var(--glow)}
+.control:hover:not(:focus):not([data-current]){background:color-mix(in srgb,var(--panel),var(--text) 12%)}
+.toolbar{width:46px;height:46px;text-align:center;font-size:23px}
+.home{margin-top:clamp(45px,7vw,105px)}
+.eyebrow{font:650 12px/1.25 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.18em;color:var(--accent);margin:0 0 9px}
+h2{font-size:clamp(31px,5.4vw,80px);letter-spacing:-.057em;line-height:1.01;margin:0 0 12px;font-weight:680}
+.sub{color:var(--muted);font-size:clamp(14px,1.6vw,19px);margin:0 0 23px}
+.cards{display:flex;gap:clamp(15px,3vw,39px);flex-wrap:wrap;margin-top:27px}
+.card{width:clamp(130px,24vw,290px);min-height:clamp(112px,17vw,210px);display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:clamp(14px,2.2vw,28px);background:linear-gradient(145deg,color-mix(in srgb,var(--brand) 19%,var(--panel)),var(--panel) 77%);box-shadow:inset 0 1px #ffffff22;font-size:clamp(16px,2.5vw,26px);font-weight:650}
+.card:is(:focus,[data-current]){background:linear-gradient(140deg,color-mix(in srgb,var(--brand) 22%,var(--pick)),var(--pick));box-shadow:var(--glow);transform:translateY(-5px)}
+.brand{width:clamp(39px,5vw,67px);height:auto;filter:drop-shadow(0 2px 3px #0008);margin-bottom:12px}
+.pip{position:absolute;right:-12px;top:-12px;border:4px solid var(--bg);border-radius:50%;width:24px;height:24px;background:#ff565d}
+.menu{max-width:930px;margin:auto;display:grid;grid-template-columns:1fr;gap:7px 32px}
+.menu-nav{display:flex;justify-content:flex-start;margin-bottom:clamp(16px,3vw,32px)}
+.back-control{display:inline-flex;align-items:center;gap:8px;min-height:42px;padding:8px 14px;font-weight:650}
+.menulist{display:grid;gap:8px;align-content:start}
+.row{display:flex;align-items:center;gap:14px;min-height:51px;padding:10px 17px;font-size:clamp(16px,2vw,22px);font-weight:570;width:100%}
+.row .end{margin-left:auto;font:500 12px ui-monospace,monospace}
+.row[disabled]{cursor:default;color:var(--muted);background:none;opacity:.82}
+.apphead{display:flex;align-items:center;gap:18px}
+.apphead .brand{margin:0}
+.footnote{grid-column:1/-1;margin:0;color:var(--muted);font-size:13px;min-height:1.5em}
+.tv[data-ink] .control:is(:focus,[data-current]){box-shadow:0 6px 19px #0009;transform:translateY(-2px)}
+.tv[data-ink] .row:not([disabled]){background:transparent}
+.tv[data-ink] .row:is(:focus,[data-current]){background:var(--pick)}
+.tv[data-ink=ink-oled] .control:is(:focus,[data-current]){background:var(--pick);box-shadow:none}
+.tv[data-ink=ink-oled] .card{background:color-mix(in srgb,var(--brand) 15%,#000);box-shadow:none}
+.tv[data-ink=ink-oled] .card:is(:focus,[data-current]){background:color-mix(in srgb,var(--brand) 27%,#000)}
+.tv[data-ink=ink-oled] .brand{filter:brightness(.8)}
+.tv[data-ink=ink-oled] .pip{background:#d74f56}
+.tv[data-theme=cinder] .control:is(:focus,[data-current]){box-shadow:inset 4px 0 var(--accent)}
+.tv[data-theme=nocturne] .control:is(:focus,[data-current]){box-shadow:inset 0 1px #dcbaf87a,0 7px 22px #0008}
+.tv[data-theme=nocturne] .menu{max-width:620px}
+.tv[data-theme=nocturne] .menu header,.tv[data-theme=nocturne] .home{text-align:center}
+.tv[data-theme=nocturne] :is(.apphead,.cards){justify-content:center}
+.tv[data-theme=slate] .control:is(:focus,[data-current]){box-shadow:inset 0 -3px var(--accent)}
+.tv[data-theme=velvet] .control:is(:focus,[data-current]){box-shadow:0 0 23px #ffc0e74a,inset 0 -4px var(--accent)}
+.tv[data-theme=velvet] .row{border-radius:999px;padding-inline:22px}
+.tv[data-theme=velvet] .menu{max-width:590px}
+.tv[data-theme=velvet] .menu header{text-align:center}
+.tv[data-theme=velvet] .apphead{justify-content:center}
+.bottom span:last-child{color:#dedce6}
+@media(min-width:880px){
+ .tv:is([data-theme=cinder],[data-theme=slate]) .menu:not(.menu-index){grid-template-columns:minmax(200px,.8fr) minmax(320px,1fr);padding-top:36px}
+ .tv:is([data-theme=cinder],[data-theme=slate]) .menu h2{font-size:clamp(42px,4.1vw,66px);overflow-wrap:anywhere}
+}
+@media(max-width:420px){.status{display:none}.labhead{align-items:flex-start}.tools{gap:8px}.row{min-height:45px}}
+@media(prefers-reduced-motion:reduce){.control{transition:none}}
+</style>
+</head>
+<body>
+<main class="lab">
+  <header class="labhead">
+    <div class="labname"><h1>Tivi / Dark theme studies</h1><p>Ink palettes for the same layout</p></div>
+    <div class="tools">
+      <label for="theme">Theme <select id="theme"></select></label>
+      <label for="screen">Screen <select id="screen"></select></label>
+    </div>
+  </header>
+  <section class="tv" id="tv" aria-label="Tivi interface preview"></section>
+  <footer class="bottom"><span>Offline mock · No apps are launched and no settings are changed.</span><span id="theme-note"></span></footer>
+</main>
+<script>
+const inkThemes = [
+  ['ink','Ink · Graphite','Neutral graphite. Near-black surfaces, flat rows, and a charcoal focus fill with a slight lift.'],
+  ['ink-steel','Ink · Steel','Cool blue-gray focus fill with a pale blue accent.'],
+  ['ink-plum','Ink · Plum','Blackberry surfaces with a muted purple focus fill.'],
+  ['ink-rose','Ink · Rose','Soft burgundy focus fill with a dusty rose accent.'],
+  ['ink-bronze','Ink · Bronze','Warm coffee-black surfaces with a bronze focus fill.'],
+  ['ink-petrol','Ink · Petrol','Blue-black surfaces with a subdued petrol-blue focus fill.'],
+  ['ink-oled','Ink · OLED','True black background, dim app-colored cards, and a charcoal menu focus fill without glow.'],
+];
+const referenceThemes = [
+  ['studio','Studio','Warm white fills, charcoal surfaces, and compact rows.'],
+  ['velvet','Velvet','Plum gradients, pill-shaped rows, and rose light.'],
+  ['cinder','Cinder','Dark espresso surfaces, a bronze focus fill, and a soft copper side mark.'],
+  ['nocturne','Nocturne','Deep aubergine, centered menus, and a soft lilac highlight above the selection.'],
+  ['slate','Slate','Blue-black surfaces, split menus, and a cool underline.'],
+];
+const themes = [...inkThemes,...referenceThemes];
+const categories = [
+  ['network','Wi-Fi / Network'],['bluetooth','Bluetooth'],['display','Display'],['audio','Audio'],['update','Update'],
+];
+const screens = [['home','Home'],['settings','Settings'],['app','App launch menu'],...categories,['power','Power']];
+const glyphs = {
+  settings:'<circle cx="12" cy="12" r="3"/><path d="m10 3-.5 2.4-2 1.1-2.3-.7-2 3.5 1.8 1.7v2L3.2 15l2 3.4 2.3-.7 2 1.1.5 2.2h4l.5-2.2 2-1.1 2.3.7 2-3.4-1.8-1.9v-2l1.8-1.7-2-3.5-2.3.7-2-1.1L14 3Z"/>',
+  power:'<path d="M12 3v9m-5-6a8 8 0 1 0 10 0"/>',
+  network:'<path d="M3 9a14 14 0 0 1 18 0M6 13a9 9 0 0 1 12 0m-9 4a5 5 0 0 1 6 0m-3 3h.01"/>',
+  bluetooth:'<path d="m7 7 10 10-5 4V3l5 4L7 17"/>',
+  display:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  audio:'<path d="M3 9h4l5-4v14l-5-4H3zm13 0a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/>',
+  update:'<path d="M20 10a8 8 0 1 0-1 7m1-12v5h-5m-3-2v4l2 2"/>',
+  back:'<path d="m10 6-6 6 6 6m-6-6h16"/>',
+  next:'<path d="m9 6 6 6-6 6"/>',
+  open:'<path d="m9 5 11 7-11 7z"/>',
+  close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  sleep:'<path d="M20 16A9 9 0 0 1 8 4a9 9 0 1 0 12 12Z"/>',
+};
+function icon(name){
+  return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[name]}</svg>`;
+}
+const apps = [
+  {name:'Jellyfin', color:'#3ba8ef', running:true, logo:'<path fill="#8272f5" fill-rule="evenodd" d="M32 4C20 4 2 38 3 49c1 12 57 12 58 0C62 38 44 4 32 4Zm0 9c7 0 22 27 21 34-6 6-36 6-42 0-1-7 14-34 21-34Z"/><path fill="#37baff" d="M32 25c-4 0-12 14-12 18 0 5 24 5 24 0 0-4-8-18-12-18Z"/>'},
+  {name:'Plex HTPC', color:'#edb23f', running:false, logo:'<path fill="#e8ab2d" d="M16 4h17l20 28-20 28H16l20-28Z"/>'},
+];
+const logo = app => `<svg class="brand" viewBox="0 0 64 64" aria-hidden="true">${app.logo}</svg>`;
+const tv = document.querySelector('#tv');
+const themePicker = document.querySelector('#theme');
+const screenPicker = document.querySelector('#screen');
+const themeOptions = options => options.map(([id,name]) => `<option value="${id}">${name}</option>`).join('');
+themePicker.innerHTML = `<optgroup label="Ink palettes">${themeOptions(inkThemes)}</optgroup><optgroup label="Other dark themes">${themeOptions(referenceThemes)}</optgroup>`;
+screenPicker.innerHTML = screens.map(([id,name]) => `<option value="${id}">${name}</option>`).join('');
+let theme = themes[0][0], screen = 'home', appIndex = 0, detailReturn = 'network', homeReturn = 'settings', message = '';
+let press = null, selectKey = null, lastMenuAction = null;
+const row = (symbol, label, action, end = '') => `<button class="row control" ${action ? `data-action="${action}"` : 'disabled'}>${icon(symbol)}<span>${label}</span>${end ? `<span class="end">${end}</span>` : ''}</button>`;
+const toolbar = (id, label) => `<button class="toolbar control" data-action="${id}" data-nav="header" aria-label="${label}" title="${label}">${icon(id)}</button>`;
+const card = (app,i) => `<button class="card control" data-action="launch-${i}" data-nav="cards" style="--brand:${app.color}" aria-label="${app.name}${app.running ? ', running' : ''}" aria-haspopup="true">${app.running ? '<span class="pip" aria-hidden="true"></span>' : ''}${logo(app)}<span>${app.name}</span></button>`;
+function home(){
+  return `<header class="top"><time class="clock" datetime="20:42">8:42<small>PM</small></time><div class="topright"><div class="status" aria-label="Sample status icons">${icon('network')}${icon('audio')}</div>${toolbar('settings','Settings')}${toolbar('power','Power')}</div></header>
+  <div class="home"><div class="cards" role="group" aria-label="Apps">${apps.map(card).join('')}</div><p class="footnote" role="status">${message}</p></div>`;
+}
+function menu(){
+  const app = apps[appIndex];
+  const category = categories.find(([id]) => id === screen);
+  const title = screen === 'app' ? app.name : screens.find(([id]) => id === screen)[1];
+  const path = category || screen === 'settings' ? 'Settings' : screen === 'app' ? 'Home / Apps' : 'Power';
+  let caption, rows;
+  if(screen === 'settings'){
+    rows = categories.map(([id,name]) => row(id,name,id,icon('next'))).join('');
+  }else if(screen === 'app'){
+    rows = row('open','Open','open') + (app.running ? row('close','Close','close') + row('update','Relaunch','relaunch') : '');
+  }else if(screen === 'power'){
+    caption = 'Power controls aren’t available yet.';
+    rows = row('sleep','Sleep','','Unavailable') + row('update','Restart','','Unavailable') + row('power','Shut Down','','Unavailable');
+  }else{
+    caption = 'This menu is a preview.';
+    rows = row(screen,'No controls available yet.','');
+  }
+  const index = screen === 'settings';
+  const heading = index ? '' : `<div class="${screen === 'app' ? 'apphead' : ''}">${screen === 'app' ? logo(app) : ''}<h2>${title}</h2></div>${caption ? `<p class="sub">${caption}</p>` : ''}`;
+  return `<nav class="menu-nav" aria-label="Menu navigation"><button class="back-control control" data-action="back">${icon('back')}<span>Back</span></button></nav>
+  <div class="menu${index ? ' menu-index' : ''}" aria-label="${title}"><header><p class="eyebrow">${path}</p>${heading}</header><div class="menulist">${rows}</div></div>`;
+}
+function controls(){return [...tv.querySelectorAll('button:not(:disabled)')]}
+function menuActions(){return [...tv.querySelectorAll('.menulist button:not(:disabled)')]}
+function render(focus = false, action){
+  screenPicker.value = screen;
+  themePicker.value = theme;
+  tv.dataset.theme = theme;
+  if(inkThemes.some(([id]) => id === theme)) tv.dataset.ink = theme;
+  else delete tv.dataset.ink;
+  tv.innerHTML = screen === 'home' ? home() : menu();
+  const list = controls();
+  const available = menuActions();
+  const target = list.find(el => el.dataset.action === action) || available[0] || list[0];
+  lastMenuAction = (available.includes(target) ? target : available[0])?.dataset.action;
+  if(focus) target.focus({preventScroll:true});
+  else target.dataset.current = '';
+}
+function go(next, action){
+  screen = next;
+  render(true,action);
+}
+function back(){
+  if(screen === 'home') return;
+  if(screen === 'app') go('home',`launch-${appIndex}`);
+  else if(categories.some(([id]) => id === screen)) go('settings',detailReturn);
+  else go('home',homeReturn);
+}
+function options(index){
+  appIndex = index;
+  go('app');
+}
+function act(action){
+  if(action === 'back'){back();return}
+  if(action.startsWith('launch-')){
+    appIndex = Number(action.slice(7));
+    const app = apps[appIndex];
+    message = app.running ? `Preview: switched to ${app.name}.` : `Preview: opened ${app.name}.`;
+    app.running = true;
+    render(true,action);
+  }else if(['open','close','relaunch'].includes(action)){
+    const app = apps[appIndex];
+    app.running = action !== 'close';
+    message = `Preview: ${{open:'opened',close:'closed',relaunch:'relaunched'}[action]} ${app.name}.`;
+    back();
+  }else{
+    if(screen === 'home') homeReturn = action;
+    if(screen === 'settings') detailReturn = action;
+    go(action);
+  }
+}
+themePicker.addEventListener('change',()=>{theme=themePicker.value;render();describe()});
+screenPicker.addEventListener('change',()=>{
+  screen = screenPicker.value;
+  if(screen === 'app') appIndex = Math.max(0,apps.findIndex(app => app.running));
+  if(categories.some(([id]) => id === screen)) detailReturn = screen;
+  if(screen === 'settings' || screen === 'power') homeReturn = screen;
+  render();
+});
+tv.addEventListener('focusin',event=>{
+  tv.querySelector('[data-current]')?.removeAttribute('data-current');
+  if(event.target.matches('.menulist [data-action]')) lastMenuAction = event.target.dataset.action;
+});
+tv.addEventListener('click',event=>{
+  const button = event.target.closest('[data-action]');
+  if(button) act(button.dataset.action);
+});
+tv.addEventListener('contextmenu',event=>{
+  const button = event.target.closest('[data-nav="cards"]');
+  if(!button) return;
+  event.preventDefault();
+  options(Number(button.dataset.action.slice(7)));
+});
+function cancelPress(){if(press){clearTimeout(press.timer);press=null}}
+window.addEventListener('blur',()=>{cancelPress();selectKey=null});
+tv.addEventListener('focusout',cancelPress);
+document.addEventListener('keydown',event=>{
+  if(event.target.matches('select') || event.altKey || event.ctrlKey || event.metaKey) return;
+  const button = event.target.closest('.tv [data-action]');
+  if(event.key === selectKey){event.preventDefault();return}
+  if(event.key === 'Escape' && screen !== 'home'){cancelPress();back();return}
+  if(event.key.toLowerCase() === 'm' && button?.dataset.nav === 'cards'){
+    cancelPress();options(Number(button.dataset.action.slice(7)));return;
+  }
+  if(['Enter',' '].includes(event.key) && button?.dataset.nav === 'cards'){
+    event.preventDefault();
+    if(event.repeat || selectKey) return;
+    const action = button.dataset.action;
+    selectKey = event.key;
+    press = {key:event.key,action,timer:setTimeout(()=>{
+      press=null;
+      options(Number(action.slice(7)));
+    },550)};
+    return;
+  }
+  if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  cancelPress();
+  let list = controls();
+  if(!button){(tv.querySelector('[data-current]') || list[0]).focus({preventScroll:true});return}
+  const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+  if(screen === 'home'){
+    if(event.key === 'ArrowDown' || event.key === 'ArrowUp'){
+      const group = direction > 0 ? 'cards' : 'header';
+      if(button.dataset.nav !== group) (group === 'cards' ? list.find(el=>el.dataset.action===`launch-${appIndex}`) : list[0])?.focus({preventScroll:true});
+      return;
+    }
+    list = list.filter(el => el.dataset.nav === button.dataset.nav);
+  }else{
+    list = menuActions();
+    const backButton = tv.querySelector('.back-control');
+    if(event.key === 'ArrowLeft'){
+      if(list.includes(button)) lastMenuAction = button.dataset.action;
+      backButton.focus({preventScroll:true});
+      return;
+    }
+    if(event.key === 'ArrowRight'){
+      if(button === backButton) (list.find(el=>el.dataset.action===lastMenuAction) || list[0])?.focus({preventScroll:true});
+      return;
+    }
+    if(button === backButton) return;
+  }
+  list[Math.max(0,Math.min(list.length-1,list.indexOf(button)+direction))]?.focus({preventScroll:true});
+});
+document.addEventListener('keyup',event=>{
+  if(event.key !== selectKey) return;
+  event.preventDefault();
+  const action = press?.action;
+  selectKey = null;
+  cancelPress();
+  if(action) act(action);
+});
+function describe(){document.querySelector('#theme-note').textContent = themes.find(([id])=>id===theme)[2]}
+render();
+describe();
+</script>
+</body>
+</html>

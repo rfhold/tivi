@@ -1,0 +1,133 @@
+#!/usr/bin/python3 -I
+"""Stdio MCP server: open Tivi apps, go Home, and draw on the overlay."""
+import configparser, json, pathlib, subprocess, sys, time
+
+APPS = pathlib.Path.home() / ".local/share/applications"
+
+
+def apps():
+    found = {}
+    for path in sorted(APPS.glob("*.desktop")):
+        entry = configparser.ConfigParser(interpolation=None, strict=False)
+        entry.optionxform = str
+        try:
+            entry.read(path)
+            section = entry["Desktop Entry"]
+            found[section["Name"]] = (path.stem, section["X-Tivi-AppId"])
+        except (KeyError, configparser.Error, OSError):
+            continue
+    return found
+
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=5).stdout
+
+
+def windows(app_id):
+    listed = json.loads(run("niri", "msg", "--json", "windows"))
+    return [w for w in listed if w["app_id"] == app_id]
+
+
+def open_app(name):
+    catalog = apps()
+    if name not in catalog:
+        raise ValueError(f"Unknown app. Choose one of: {', '.join(catalog)}")
+    desktop_id, app_id = catalog[name]
+    if not windows(app_id):
+        run("niri", "msg", "action", "spawn", "--", "gtk-launch", desktop_id)
+    for _ in range(40):
+        if opened := windows(app_id):
+            run("niri", "msg", "action", "focus-window", "--id", str(opened[0]["id"]))
+            return f"{name} is open and focused. It may still be loading."
+        time.sleep(0.5)
+    raise RuntimeError(f"{name} did not open a window within 20 seconds")
+
+
+def go_home():
+    run("busctl", "--user", "--timeout=2s", "call", "io.github.rfhold.Tivi",
+        "/io/github/rfhold/Tivi", "io.github.rfhold.Tivi", "Home")
+    return "The Tivi home screen is showing."
+
+
+def overlay(method, signature="", *args):
+    name = "io.github.rfhold.Tivi.Overlay"
+    run("busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, method,
+        *([signature, "--", *map(str, args)] if signature else []))
+    return "Shown on the TV." if signature else "Cleared."
+
+
+def pixel(args, name):
+    value = args[name]
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a whole number of capture pixels")
+    return value
+
+
+def milliseconds(args):
+    return round(max(2, min(60, args.get("seconds", 12))) * 1000)
+
+
+def drawing(name, description, points):
+    pixels = {point: {"type": "integer", "minimum": 0} for point in points}
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "additionalProperties": False, "required": [*points, "text"],
+                            "properties": {**pixels,
+                                           "text": {"type": "string", "description": "A few words shown beside it."},
+                                           "seconds": {"type": "number", "minimum": 2, "maximum": 60,
+                                                       "description": "How long it stays. Default 12."}}}}
+
+
+def tools():
+    return [
+        {"name": "open_app", "description": "Open a TV app, or switch to it if it is already running.",
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"],
+                         "properties": {"name": {"type": "string", "enum": list(apps())}}}},
+        {"name": "go_home", "description": "Show the Tivi home screen. Apps keep running.",
+         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}}},
+        drawing("highlight", "Draw a thin outline around something on screen. x and y are its top left corner "
+                "in capture pixels. Replaces the previous drawing.", ["x", "y", "width", "height"]),
+        drawing("point", "Mark one point with a dot and a short line to a label, for small things. Uses capture pixels. "
+                "Replaces the previous drawing.", ["x", "y"]),
+        {"name": "say", "description": "Show a short progress message at the top of the TV during a longer task.",
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["text"],
+                         "properties": {"text": {"type": "string"}}}},
+        {"name": "clear_drawing", "description": "Remove the current drawing early.",
+         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    ]
+
+
+def call(params):
+    try:
+        args = params.get("arguments") or {}
+        match params["name"]:
+            case "open_app": text = open_app(args["name"])
+            case "go_home": text = go_home()
+            case "highlight":
+                area = [pixel(args, name) for name in ("x", "y", "width", "height")]
+                text = overlay("Highlight", "uuuusu", *area, args["text"], milliseconds(args))
+            case "point":
+                text = overlay("Point", "uusu", pixel(args, "x"), pixel(args, "y"), args["text"], milliseconds(args))
+            case "say": text = overlay("Status", "ssu", "agent", args["text"], 300_000)
+            case "clear_drawing": text = overlay("ClearNote")
+            case other: raise ValueError(f"Unknown tool {other}")
+        return {"content": [{"type": "text", "text": text}]}
+    except Exception as error:
+        return {"content": [{"type": "text", "text": f"Failed: {error}"}], "isError": True}
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message or "method" not in message:
+        continue
+    reply = {"jsonrpc": "2.0", "id": message["id"]}
+    params = message.get("params") or {}
+    match message["method"]:
+        case "initialize":
+            reply["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                               "capabilities": {"tools": {}},
+                               "serverInfo": {"name": "tivi-tv", "version": "0.1.0"}}
+        case "tools/list": reply["result"] = {"tools": tools()}
+        case "tools/call": reply["result"] = call(params)
+        case "ping": reply["result"] = {}
+        case _: reply["error"] = {"code": -32601, "message": "Method not found"}
+    print(json.dumps(reply), flush=True)

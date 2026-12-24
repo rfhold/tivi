@@ -1,0 +1,167 @@
+#!/usr/bin/python3 -I
+"""Remote voice button: tap to talk, tap to send. A tap while the agent works stops it."""
+import fcntl, json, os, pathlib, signal, subprocess, sys, time
+
+# Niri starts programs without a PATH.
+os.environ["PATH"] = "/usr/local/bin:/usr/bin"
+HOME = pathlib.Path.home()
+RUN = pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "tivi-voice"
+HEX = str(HOME / ".local/bin/hex")
+LISTEN_LIMIT = 45
+AGENT_LIMIT = 300
+COMPACT_AFTER = 5 * 60
+# Below this many tokens a summary would lose more than it saves.
+COMPACT_FROM = 12_000
+SESSION = HOME / ".local/state/tivi-voice/session"
+
+
+def read(name):
+    try:
+        return (RUN / name).read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def write(name, value):
+    (RUN / name).write_text(str(value))
+
+
+def show(kind, text, seconds=8):
+    name = "io.github.rfhold.Tivi.Overlay"
+    subprocess.run(["busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name,
+                    "Status", "ssu", "--", kind, text, str(int(seconds * 1000))], check=True, capture_output=True)
+
+
+def clear(method="Clear"):
+    name = "io.github.rfhold.Tivi.Overlay"
+    subprocess.run(["busctl", "--user", "--timeout=2s", "call", name, "/" + name.replace(".", "/"), name, method],
+                   capture_output=True)
+
+
+def hex_(*args, timeout=10):
+    return subprocess.run([HEX, *args], capture_output=True, text=True, timeout=timeout)
+
+
+def recording():
+    status = hex_("status", "--json")
+    if status.returncode:
+        raise RuntimeError("Speech recognition is not running")
+    return json.loads(status.stdout)["capture"]["state"] == "recording"
+
+
+def current_session():
+    try:
+        return SESSION.read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def compact_when_idle(session):
+    """Summarize the conversation after a quiet spell, so the next request starts light."""
+    used = SESSION.stat().st_mtime_ns
+    time.sleep(COMPACT_AFTER)
+    if SESSION.stat().st_mtime_ns == used and not read("agent"):
+        subprocess.run(["opencode", "api", "post", f"/api/session/{session}/compact", "--data", "{}"],
+                       cwd=HOME / "agent", capture_output=True, timeout=30)
+
+
+def stop_agent():
+    pid = read("agent")
+    (RUN / "agent").unlink(missing_ok=True)
+    if not pid:
+        return False
+    if session := current_session():
+        subprocess.run(["opencode", "api", "post", f"/api/session/{session}/interrupt"],
+                       capture_output=True, timeout=5)
+    try:
+        os.killpg(int(pid), signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def ask(text):
+    command = ["opencode", "run", "--agent", "tv", "--format", "json"]
+    if session := current_session():
+        command += ["--session", session]
+        SESSION.touch()
+    agent = subprocess.Popen([*command, "--", text], cwd=HOME / "agent", stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, text=True, start_new_session=True)
+    write("agent", agent.pid)
+    signal.signal(signal.SIGALRM, lambda *_: stop_agent())
+    signal.alarm(AGENT_LIMIT)
+    answer = error = ""
+    context = 0
+    for line in agent.stdout:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("sessionID"):
+            session = event["sessionID"]
+            SESSION.parent.mkdir(parents=True, exist_ok=True)
+            SESSION.write_text(session)
+        if event["type"] == "text":
+            answer = event["part"]["text"].strip()
+        elif event["type"] == "step_finish":
+            tokens = event["part"]["tokens"]
+            context = tokens["input"] + tokens["cache"]["read"] + tokens["cache"]["write"]
+        elif event["type"] == "error":
+            error = str(event["error"].get("message", "Unknown error"))
+    agent.wait()
+    signal.alarm(0)
+    if read("agent") != str(agent.pid):
+        return
+    (RUN / "agent").unlink(missing_ok=True)
+    if error or not answer:
+        show("failed", error or "The agent did not answer.", 12)
+    else:
+        show("agent", answer, max(8, min(25, len(answer) / 12)))
+    if session and context >= COMPACT_FROM:
+        compact_when_idle(session)
+
+
+def main():
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    lock = open(RUN / "lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    if not recording():
+        if stop_agent():
+            clear("ClearNote")
+            show("agent", "Stopped", 3)
+            return
+        started = hex_("dictation", "start")
+        if started.returncode:
+            raise RuntimeError(started.stderr.strip() or "Could not start listening")
+        token = str(time.time())
+        write("listening", token)
+        clear()
+        show("listening", "Tap again to send", LISTEN_LIMIT)
+        lock.close()
+        time.sleep(LISTEN_LIMIT)
+        if read("listening") == token and recording():
+            hex_("dictation", "cancel")
+            show("listening", "Stopped listening", 4)
+        return
+    write("listening", "")
+    clear()
+    heard = hex_("dictation", "stop", "--print", timeout=70)
+    text = heard.stdout.strip()
+    if heard.returncode == 4 or (heard.returncode == 0 and not text):
+        show("failed", "I didn't hear anything", 5)
+        return
+    if heard.returncode:
+        raise RuntimeError(heard.stderr.strip() or "Could not transcribe that")
+    show("heard", text, AGENT_LIMIT)
+    lock.close()
+    ask(text)
+
+
+try:
+    main()
+except Exception as failure:
+    show("failed", f"Voice control failed: {failure}", 12)
+    sys.exit(1)
