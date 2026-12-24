@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tivi · PC mode study</title>
+<style>
+  :root { --you: #faf5eb; --sys: #b3c7e6; --fail: #ff7a69; --text: #f1f3f7; --soft: #c4c7cd; --muted: #9599a2; --faint: #6d717a; --line: rgba(255,255,255,.13); --hair: rgba(255,255,255,.08); --plate: rgba(9,9,11,.96) }
+  * { box-sizing: border-box; margin: 0 }
+  body { background: #1b1c20; color: var(--soft); font: 15px/1.5 "Noto Sans", system-ui, sans-serif; padding-bottom: 40px }
+  header { padding: 28px 28px 8px; max-width: 1000px }
+  h1 { font-size: 22px; font-weight: 600; color: var(--text) }
+  header p { margin-top: 8px }
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 0 28px }
+  .heads { position: sticky; top: 0; z-index: 9; background: #1b1c20; padding-block: 14px }
+  .heads b { color: var(--text); display: block; font-size: 17px } .heads span { font-size: 13px; color: #aeb2ba }
+  h2 { font-size: 15px; font-weight: 600; color: var(--text); padding: 22px 28px 8px }
+  .frame { position: relative; aspect-ratio: 16/10; overflow: hidden; border: 0; padding: 0; width: 100%; display: block; cursor: zoom-in; text-align: left; font: inherit; color: inherit; border-radius: 4px; background: #000 }
+  .frame:focus-visible { outline: 2px solid var(--sys); outline-offset: 3px }
+  #big { position: fixed; inset: 0; z-index: 20; display: none; place-items: center; background: #000 } #big.on { display: grid }
+  #big .frame { width: min(100vw, 160vh); cursor: zoom-out; border-radius: 0 }
+  /* A laptop screen: 1440 x 900 logical */
+  .pc { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; transform-origin: 0 0; background: #101114; font-size: 16px; line-height: 22px }
+  .pc canvas { display: block }
+  .abs { position: absolute } .row { display: flex; align-items: center } .grow { flex: 1; min-width: 0 }
+  .mute { color: var(--muted) } .faint { color: var(--faint) } .small { font-size: 14px; line-height: 19px }
+  .plate { background: var(--plate); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 36px rgba(0,0,0,.6) }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block }
+  .win { background: #17181c; border: 1px solid #2a2c32; border-radius: 10px; overflow: hidden } .win.on { border-color: var(--you) }
+  .win pre { font: 13px/20px "Noto Sans Mono", monospace; color: #7d828c; padding: 16px }
+  .r { height: 44px; padding: 0 16px; display: flex; align-items: center; gap: 13px; position: relative; color: var(--soft) }
+  .f { color: var(--text); isolation: isolate }
+  .f::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle, rgba(250,245,235,.62) 1px, transparent 1.35px) 3px 3px/6px 6px; -webkit-mask: linear-gradient(90deg, #000, transparent 62%); mask: linear-gradient(90deg, #000, transparent 62%) }
+  .f::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--you) }
+  .f .t { background: #09090b; padding: 1px 8px; margin-left: -8px; border-radius: 5px }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sys); flex: none } .dot.you { background: var(--you) } .dot.fail { background: var(--fail) } .dot.off { background: #3b3e46 }
+  .tile { border: 1px solid var(--hair); border-radius: 11px; padding: 11px 13px; display: flex; gap: 11px; align-items: center; min-width: 0 } .tile.on { border-color: rgba(179,199,230,.45); color: var(--text) }
+  .key { border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; font-size: 12px; line-height: 18px; color: var(--muted) }
+</style>
+<header><h1>Tivi on a laptop: six screens, two directions</h1>
+<p>Both use the Scope look from the TV: warm white marks where you are, cool blue is what Tivi reports, and coral is a problem. The difference is how much stays on screen. Select a screen to enlarge it; Left and Right switch direction, Up and Down change screen, Escape closes it.</p></header>
+<div class="cols heads"><div><b>A. Standing bar</b><span>A thin bar is always there. Panels drop from the part you select.</span></div><div><b>B. On call</b><span>Nothing but your windows. Press Mod+S to see status and controls together.</span></div></div>
+<main></main><div id="big"></div>
+<script>
+const P = { search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>', wifi:'<path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0"/><circle cx="12" cy="19.3" r=".6"/>', bt:'<path d="m7 7 10 10-5 4.5v-19L17 7 7 17"/>', vol:'<path d="M4 9.5v5h3.5L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18.200 6.500a8 8 0 0 1 0 11"/>', sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400"/>', bell:'<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15zM10 21h4"/>', moon:'<path d="M19.500 14.500A8 8 0 1 1 9.500 4.500a6.500 6.500 0 0 0 10 10z"/>', mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>', bolt:'<path d="M13 2.500 5 13.500h6l-1 8 8-11h-6z"/>', term:'<rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="m7 9 3 3-3 3M12.500 15H17"/>', web:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/>', files:'<path d="M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18z"/>', music:'<circle cx="7" cy="18" r="2.800"/><circle cx="17" cy="16" r="2.800"/><path d="M9.800 18V6l10-2v12"/>', chat:'<path d="M4 5h16v11H10l-4 4v-4H4z"/>', gear:'<circle cx="12" cy="12" r="3.200"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200"/>', power:'<path d="M12 3v8M7 6a8 8 0 1 0 10 0"/>', play:'<path d="M9 6v12M15 6v12"/>', close:'<path d="m7 7 10 10M17 7 7 17"/>' }
+const ic = (n, s = 20) => `<svg class="i" style="width:${s}px;height:${s}px" viewBox="0 0 24 24">${P[n]}</svg>`
+const at = (x, y, h, css = '', cls = '') => `<div class="abs ${cls}" style="left:${x}px;top:${y}px;${css}">${h}</div>`
+const cv = (k, w, h, v = '', tone = 'you') => `<canvas data-k="${k}" data-v="${v}" data-t="${tone}" width="${w * 2}" height="${h * 2}" style="width:${w}px;height:${h}px;flex:none"></canvas>`
+const sys = c => `<span style="color:${c}">`
+const code = n => '<pre>' + ['use iced::widget::{column, row};','','pub(crate) fn panel(state: &amp;State) -&gt; Element {','    let list = column(state.found())','        .spacing(4);','    row![list, art(state.current())]','}','','#[test]','fn an_empty_search_lists_everything() {','    assert_eq!(found("").len(), 22);','}'].slice(0, n).join('\n') + '</pre>'
+const top_ = { A: 44, B: 12 }
+const desk = d => { const y = top_[d], h = 888 - y
+  return at(12, y, code(12), `width:702px;height:${h}px`, 'win on') + at(726, y, '<pre>~/tivi on main\n$ just check\n154 passed; 0 failed\n$ _</pre>', `width:702px;height:${(h - 12) / 2}px`, 'win') + at(726, y + (h + 12) / 2, `<div style="padding:18px 20px"><div style="color:var(--soft)">Release notes</div><div class="faint small" style="margin-top:8px">niri 26.04 adds a view of open windows.</div></div>`, `width:702px;height:${(h - 12) / 2}px`, 'win') }
+const spaces = `<span class="row" style="gap:9px">${cv('spaces', 74, 14)}</span>`
+const bar = (o = '') => `<div class="abs row small" style="left:0;right:0;top:0;height:36px;background:#000;padding:0 16px;gap:16px">${spaces}<span class="mute">panel.rs</span><span class="grow"></span><span class="row mute" style="gap:16px">${[['music','Holocene','m'],['wifi','','c'],['vol','','c'],['bell','','n']].map(([i, t, k]) => `<span class="row" style="gap:7px;${k === o ? 'color:var(--you)' : ''}">${ic(i, 18)}${t}</span>`).join('')}<span class="row" style="gap:8px">${cv('meter', 46, 10, .78, 'sys')}78%</span></span></div>` + `<div class="abs" style="left:50%;top:8px;transform:translateX(-50%)">${cv('text', 62, 20, '9:41')}</div>`
+const dim = '<div class="abs" style="inset:0;background:rgba(0,0,0,.55)"></div>'
+const base = (d, o) => desk(d) + (d === 'A' ? bar(o) : '')
+const li = (i, t, note, f, live) => `<div class="r ${f ? 'f' : ''}"><span style="color:${f ? 'var(--you)' : 'var(--muted)'};${f ? 'background:#09090b;border-radius:5px' : ''}">${ic(i)}</span><span class="t">${t}</span><span class="grow"></span><span class="small mute">${note}</span>${live ? '<i class="dot"></i>' : ''}</div>`
+const cap = t => `<div class="small faint" style="padding:12px 16px 4px">${t}</div>`
+const search = (v, w) => `<div class="row" style="height:58px;padding:0 18px;gap:13px;border-bottom:1px solid var(--hair)"><span class="mute">${ic('search', 22)}</span><span style="font-size:21px;color:var(--text)">${v}</span><i style="width:2px;height:24px;background:var(--you);margin-left:-9px"></i><span class="grow"></span></div>`
+const hint = (...a) => `<div class="row small mute" style="gap:18px;padding:11px 18px;border-top:1px solid var(--hair)">${a.map(([k, t]) => `<span class="row" style="gap:7px"><span class="key">${k}</span>${t}</span>`).join('')}</div>`
+const level = (i, v, n) => `<div class="row" style="gap:13px;padding:7px 4px"><span class="mute">${ic(i)}</span>${cv('meter', 232, 14, v)}<span class="grow"></span><span class="small mute">${n}</span></div>`
+const tile = (i, t, s, on) => `<div class="tile ${on ? 'on' : ''}"><span style="color:${on ? 'var(--sys)' : 'var(--faint)'}">${ic(i)}</span><div style="min-width:0"><div class="small">${t}</div><div class="small faint" style="white-space:nowrap">${s}</div></div></div>`
+const media = `<div class="row" style="gap:14px;padding:12px 4px 4px"><span class="mute">${ic('music', 24)}</span><div class="grow"><div style="color:var(--text)">Holocene</div><div class="small mute">Bon Iver</div></div><span style="color:var(--you)">${ic('play', 22)}</span></div>`
+const tiles = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px">${tile('wifi','Wi-Fi','Living Room',1)}${tile('bt','Bluetooth','Headphones',1)}${tile('bell','Do not disturb','Off')}${tile('moon','Night light','From 8:00 PM')}${tile('mic','Microphone','On',1)}${tile('bolt','Power','Balanced',1)}</div>`
+const notes = [['fail','Wi-Fi dropped','Living Room stopped responding','2 min'],['','Build finished','tivi 0.1.0, 154 tests passed','14 min'],['','Updates available','12 packages','1 h'],['','Headphones connected','Sound is playing there now','3 h']]
+const nl = (n, f) => notes.slice(0, n).map(([c, t, b, w], i) => `<div class="r ${i === f ? 'f' : ''}" style="height:62px"><i class="dot ${c}"></i><div class="t"><div>${t}</div><div class="small mute">${b}</div></div><span class="grow"></span><span class="small faint">${w}</span></div>`).join('')
+const drop = (w, h) => at(1428 - w, 46, h, `width:${w}px`, 'plate')
+const sheet = (w, y, h) => at((1440 - w) / 2, y, h, `width:${w}px`, 'plate')
+const thumbs = [['web','Release notes'],['term','~/tivi'],['files','design'],['chat','Team']]
+const pick = (w, h, f) => thumbs.map(([i, t], n) => `<div style="width:${w}px"><div class="${n === f ? 'f' : ''}" style="position:relative;height:${h}px;border:1px solid ${n === f ? 'transparent' : 'var(--hair)'};border-radius:9px;display:grid;place-items:center;overflow:hidden;color:${n === f ? 'var(--you)' : 'var(--muted)'}">${cv('glyph', h - 26, h - 26, i, n === f ? 'you' : 'dim')}</div><div class="small" style="margin-top:9px;text-align:center;color:${n === f ? 'var(--text)' : 'var(--muted)'}">${t}</div></div>`).join('')
+const S = [
+ ['Desktop', d => base(d) + (d === 'B' ? '' : '')],
+ ['Launcher', d => base(d) + dim + (d === 'A'
+   ? sheet(860, 170, search('fi') + `<div class="row" style="align-items:stretch"><div style="width:500px;padding-bottom:10px">${cap('Open windows')}${li('files','design','Files, workspace 2',1,1)}${li('web','Release notes','Firefox, here',0,1)}${cap('Apps')}${li('web','Firefox','')}${li('files','Files','')}${li('gear','Wi-Fi / Network','Settings')}</div><div class="grow" style="display:grid;place-items:center;border-left:1px solid var(--hair)">${cv('glyph', 250, 250, 'files')}</div></div>` + hint(['Enter','Switch to it'],['Shift Enter','New window'],['Ctrl Enter','Open beside']))
+   : sheet(620, 210, search('fi') + li('files','design','Files, workspace 2',1,1) + li('web','Release notes','Firefox, here',0,1) + li('web','Firefox','App') + li('files','Files','App') + li('gear','Wi-Fi / Network','Settings') + hint(['Enter','Switch to it'],['Shift Enter','New window'],['Ctrl Enter','Open beside'])))],
+ ['Quick controls', d => base(d, 'c') + (d === 'A'
+   ? drop(384, `<div style="padding:16px">${tiles}${level('vol', .4, '40%')}${level('sun', .7, '70%')}<div style="border-top:1px solid var(--hair);margin-top:8px">${media}</div></div>` + `<div class="row small mute" style="border-top:1px solid var(--hair);padding:12px 18px;gap:9px">${cv('meter', 46, 10, .78, 'sys')}78%, 5 h 20 min left<span class="grow"></span>${ic('gear')}<span style="width:6px"></span>${ic('power')}</div>`)
+   : dim + sheet(1040, 150, `<div class="row" style="padding:26px 30px 20px;gap:26px">${cv('text', 250, 78, '9:41')}<div><div style="color:var(--text)">Thursday</div><div class="mute">December 24</div></div><span class="grow"></span><div style="text-align:right"><div class="row" style="gap:10px;justify-content:flex-end">${cv('meter', 110, 14, .78, 'sys')}<span style="color:var(--text)">78%</span></div><div class="small mute" style="margin-top:4px">5 h 20 min left</div></div></div><div style="display:grid;grid-template-columns:400px 1fr;border-top:1px solid var(--hair)"><div style="padding:20px 24px;border-right:1px solid var(--hair)">${tiles}${level('vol', .4, '40%')}${level('sun', .7, '70%')}${media}</div><div style="padding:8px 0 12px">${cap('Notifications')}${nl(4, 0)}</div></div>` + hint(['Mod Space','Launcher'],['Mod Tab','Windows'],['Mod Esc','Power'])))],
+ ['Window switcher', d => base(d) + dim + (d === 'A'
+   ? sheet(880, 330, `<div class="row" style="gap:18px;padding:24px;justify-content:center">${pick(190, 130, 1)}</div>`)
+   : sheet(1180, 200, `<div style="padding:22px 26px">${[1, 2].map(w => `<div class="row" style="gap:20px;padding:12px 0;align-items:flex-start"><div style="width:64px;padding-top:36px">${cv('text', 26, 44, w)}</div><div class="row" style="gap:18px">${pick(190, 130, w === 1 ? 1 : -1).split('<div style="width:190px">').filter(Boolean).slice(w === 1 ? 0 : 2, w === 1 ? 2 : 4).map(x => '<div style="width:190px">' + x).join('')}</div></div>`).join('<div style="border-top:1px solid var(--hair)"></div>')}</div>` + hint(['Arrows','Move'],['Shift Arrows','Move the window'],['X','Close it'])))],
+ ['Notifications', d => base(d, 'n') + (d === 'A'
+   ? drop(400, `<div class="row" style="padding:14px 16px 6px"><span style="color:var(--text)">Notifications</span><span class="grow"></span><span class="small mute">Clear all</span></div>${nl(4, 0)}<div class="row small mute" style="border-top:1px solid var(--hair);padding:12px 16px">Do not disturb<span class="grow"></span>Off</div>`)
+   : [['fail','Wi-Fi dropped','Living Room stopped responding'],['','Build finished','154 tests passed']].map(([c, t, b], i) => at(1086, 26 + i * 74, `<div class="row" style="padding:11px 14px;gap:14px">${cv('col', 10, 42, '', c || 'sys')}<div><div style="color:var(--text)">${t}</div><div class="small mute">${b}</div></div></div>`, 'width:336px', 'plate')).join(''))],
+ ['Lock screen', d => `<div class="abs" style="inset:0;background:#000"></div>` + (d === 'A'
+   ? `<div class="abs" style="left:0;right:0;top:250px;display:grid;justify-items:center;gap:20px">${cv('text', 520, 170, '9:41')}<div class="mute" style="font-size:20px">Thursday, December 24</div><div style="margin-top:56px">${cv('typed', 340, 26, 7)}</div><div class="small faint">Type your password, then press Enter</div></div>`
+   : at(80, 80, cv('text', 260, 84, '9:41')) + at(82, 178, 'Thursday, December 24', '', 'mute') + `<div class="abs" style="left:80px;right:80px;bottom:80px"><div class="small mute" style="margin-bottom:14px">Password</div>${cv('typed', 1280, 26, 7)}</div>`) + at(1240, 40, `<span class="row small mute" style="gap:9px;justify-content:flex-end">${cv('meter', 60, 10, .78, 'sys')}78%</span>`, 'width:160px')],
+]
+const T = { you:'250,245,235', sys:'179,199,230', fail:'255,122,105', dim:'149,153,162' }
+const F = { 0:'0e11131519110e',1:'040c040404040e',2:'0e11010204081f',4:'02060a121f0202',9:'0e11110f01020c',':':'00040000040000' }
+function paint(c) {
+  const g = c.getContext('2d'), w = c.width / 2, h = c.height / 2, v = c.dataset.v, k = c.dataset.k, tone = c.dataset.t || 'you'
+  g.setTransform(2, 0, 0, 2, 0, 0)
+  const dot = (x, y, r, a, t = tone) => { g.fillStyle = `rgba(${T[t]},${a})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill() }
+  if (k === 'text') { const n = v.length, cols = n * 6 - 1, p = Math.min(w / cols, h / 7)
+    ;[...v].forEach((ch, i) => { for (let y = 0; y < 7; y++) { const bits = parseInt((F[ch] || F[0]).substr(y * 2, 2), 16); for (let x = 0; x < 5; x++) { const on = bits >> (4 - x) & 1; dot((i * 6 + x + .5) * p, (y + .5) * p, p * (on ? .4 : .13), on ? .96 : p > 6 ? .22 : 0) } } }) }
+  if (k === 'meter') { const p = h > 11 ? 5 : 4, rows = Math.floor(h / p), n = Math.floor(w / p); for (let x = 0; x < n; x++) for (let y = 0; y < rows; y++) dot((x + .5) * p, (y + .5) * p, p * .34, x / n < +v ? .9 : .16) }
+  if (k === 'spaces') [[14, 1], [4, .35], [4, .35]].reduce((x, [n, a]) => { for (let i = 0; i < n / 2; i++) { dot(x + i * 4 + 2, 5, 1.4, a); dot(x + i * 4 + 2, 9, 1.4, a) } return x + n * 2 + 8 }, 0)
+  if (k === 'col') for (let y = 0; y < 8; y++) for (let x = 0; x < 2; x++) dot(2.500 + x * 5, 3 + y * 5, 1.700, .7)
+  if (k === 'typed') { const n = Math.floor(w / 6); for (let x = 0; x < n; x++) for (let y = 0; y < 4; y++) dot(x * 6 + 3, y * 6 + 4, 1.800, x < +v * 3 ? .95 : .13) }
+  if (k === 'glyph') { const img = new Image, q = w > 150 ? 5.200 : 4, n = Math.floor(w / q); img.onload = () => { const o = document.createElement('canvas'); o.width = o.height = n; const x = o.getContext('2d'); x.drawImage(img, 0, 0, n, n); const d = x.getImageData(0, 0, n, n).data; for (let i = 0; i < n * n; i++) { const a = d[i * 4 + 3] / 255; dot((i % n + .5) * q, (Math.floor(i / n) + .5) * q, q * (.16 + .24 * a), .1 + .85 * a) } }
+    img.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[v]}</svg>`) }
+}
+const fit = f => f.firstChild.style.transform = `scale(${f.clientWidth / 1440})`
+const fill = (f, s, d) => { f.innerHTML = `<div class="pc">${S[s][1](d)}</div>`; f.querySelectorAll('canvas').forEach(paint); fit(f) }
+const D = 'AB', big = document.querySelector('#big'), main = document.querySelector('main'); let now
+main.innerHTML = S.map(([n], s) => `<h2>${s + 1}. ${n}</h2><div class="cols">${[...D].map(d => `<button class="frame" data-s="${s}" data-d="${d}" aria-label="${n}, direction ${d}"></button>`).join('')}</div>`).join('')
+main.querySelectorAll('.frame').forEach(f => { fill(f, +f.dataset.s, f.dataset.d); f.onclick = () => show(+f.dataset.s, f.dataset.d) })
+function show(s, d) { now = [s, d]; big.innerHTML = '<button class="frame" aria-label="Close enlarged screen"></button>'; big.classList.add('on'); fill(big.firstChild, s, d); big.firstChild.onclick = hide; big.firstChild.focus() }
+function hide() { if (!now) return; const [s, d] = now; now = null; big.classList.remove('on'); main.querySelector(`[data-s="${s}"][data-d=${d}]`).focus() }
+addEventListener('keydown', e => { if (!now) return; let [s, d] = now; if (e.key === 'Escape') return hide(); if (e.key === 'ArrowLeft') d = 'A'; else if (e.key === 'ArrowRight') d = 'B'; else if (e.key === 'ArrowDown') s = (s + 1) % S.length; else if (e.key === 'ArrowUp') s = (s + S.length - 1) % S.length; else return; e.preventDefault(); show(s, d) })
+addEventListener('resize', () => document.querySelectorAll('.frame').forEach(fit))
+</script>
+</html>
