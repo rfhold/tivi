@@ -1,0 +1,15 @@
+// Written by `tivi setup htpc`. Put your own changes in another file.
+spawn-at-startup "systemctl" "--user" "start" "tivi-overlay.service"
+spawn-at-startup "tivi"
+
+window-rule {
+    match app-id="^tivi$"
+    open-fullscreen true
+}
+
+binds {
+    XF86HomePage allow-inhibiting=false repeat=false { spawn "tivi" "open"; }
+    XF86AudioRaiseVolume allow-inhibiting=false { spawn "wpctl" "set-volume" "--limit" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-inhibiting=false { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-inhibiting=false repeat=false { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+}

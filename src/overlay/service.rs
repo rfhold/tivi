@@ -14,6 +14,7 @@ use zbus::object_server::SignalEmitter;
 use super::notices::Notice;
 use super::scene::{Content, Rect, Tone};
 use super::{Command, device};
+use crate::config;
 
 const SERVICE: &str = "io.github.rfhold.Tivi.Overlay";
 const PATH: &str = "/io/github/rfhold/Tivi/Overlay";
@@ -269,6 +270,7 @@ pub(super) fn serve(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    let flags = config::flags();
     let notices = Notices {
         commands: commands.clone(),
         last: 0,
@@ -284,9 +286,10 @@ pub(super) fn serve(
             .request_name_with_flags(SERVICE, RequestNameFlags::DO_NOT_QUEUE)
             .await?;
         // The agent's messages still work if something else shows notifications.
-        if let Err(error) = connection
-            .request_name_with_flags(NOTICES, RequestNameFlags::DO_NOT_QUEUE)
-            .await
+        if flags.notifications
+            && let Err(error) = connection
+                .request_name_with_flags(NOTICES, RequestNameFlags::DO_NOT_QUEUE)
+                .await
         {
             eprintln!("tivi overlay: notifications: {error}");
         }
@@ -294,7 +297,9 @@ pub(super) fn serve(
     })?;
     std::thread::spawn(move || {
         runtime.block_on(async {
-            tokio::spawn(watch_volume(volume));
+            if flags.volume_display {
+                tokio::spawn(watch_volume(volume));
+            }
             let emitter =
                 SignalEmitter::new(&connection, NOTICES_PATH).map(SignalEmitter::into_owned);
             tokio::spawn(async move {

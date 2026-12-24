@@ -16,6 +16,8 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
+use crate::config;
+
 const MAX_CATALOG_ENTRIES: usize = 16_384;
 const MAX_CATALOG_DEPTH: usize = 8;
 const MAX_DESKTOP_BYTES: u64 = 256 * 1024;
@@ -73,7 +75,7 @@ struct Timestamp {
 
 pub(crate) async fn scan() -> Apps {
     let (registered, windows) = tokio::join!(
-        tokio::task::spawn_blocking(|| catalog(&current_application_dirs())),
+        tokio::task::spawn_blocking(|| catalog(&current_application_dirs(), listing())),
         windows()
     );
     let registered = registered.unwrap_or_default();
@@ -285,18 +287,19 @@ impl AppCommands for LocalCommands {
 
 async fn validate_registration(app: &Registered) -> Result<(), String> {
     let app = app.clone();
-    let valid =
-        tokio::task::spawn_blocking(move || is_registered(&app, &current_application_dirs()))
-            .await
-            .unwrap_or(false);
+    let valid = tokio::task::spawn_blocking(move || {
+        is_registered(&app, &current_application_dirs(), listing())
+    })
+    .await
+    .unwrap_or(false);
     if !valid {
         return Err("This desktop entry is no longer registered".to_owned());
     }
     Ok(())
 }
 
-fn is_registered(app: &Registered, dirs: &[PathBuf]) -> bool {
-    catalog(dirs)
+fn is_registered(app: &Registered, dirs: &[PathBuf], listing: Listing) -> bool {
+    catalog(dirs, listing)
         .iter()
         .any(|entry| entry.id == app.id && entry.desktop_path == app.desktop_path)
 }
@@ -472,7 +475,24 @@ fn application_dirs(
         .collect()
 }
 
-fn catalog(dirs: &[PathBuf]) -> Vec<Registered> {
+/// Which desktop entries to list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    /// Those with `X-Tivi-AppId`.
+    Registered,
+    /// Everything a desktop's app menu would show.
+    Installed,
+}
+
+fn listing() -> Listing {
+    if config::flags().all_apps {
+        Listing::Installed
+    } else {
+        Listing::Registered
+    }
+}
+
+fn catalog(dirs: &[PathBuf], listing: Listing) -> Vec<Registered> {
     let mut entries_left = MAX_CATALOG_ENTRIES;
     let mut seen_desktop_ids = HashSet::new();
     let mut seen_app_ids = HashSet::new();
@@ -485,10 +505,19 @@ fn catalog(dirs: &[PathBuf]) -> Vec<Registered> {
         desktop_paths(dir, dir, 0, &mut entries_left, &mut files);
         files.sort_unstable();
         for (desktop_id, path) in files {
-            if seen_desktop_ids.insert(desktop_id)
-                && let Some(app) = read_entry(path)
-                && seen_app_ids.insert(app.id.clone())
-            {
+            if !seen_desktop_ids.insert(desktop_id.clone()) {
+                continue;
+            }
+            let Some(mut app) = read_entry(path, listing) else {
+                continue;
+            };
+            let mut new = seen_app_ids.insert(app.id.clone());
+            if !new && listing == Listing::Installed {
+                // Several entries can open windows of one app; list them all.
+                app.id = desktop_id.trim_end_matches(".desktop").into();
+                new = seen_app_ids.insert(app.id.clone());
+            }
+            if new {
                 registered.push(app);
             }
         }
@@ -534,7 +563,7 @@ fn desktop_paths(
     }
 }
 
-fn read_entry(path: PathBuf) -> Option<Registered> {
+fn read_entry(path: PathBuf, listing: Listing) -> Option<Registered> {
     let metadata = fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_DESKTOP_BYTES {
         return None;
@@ -548,10 +577,10 @@ fn read_entry(path: PathBuf) -> Option<Registered> {
     if contents.len() as u64 > MAX_DESKTOP_BYTES {
         return None;
     }
-    parse_entry(&contents, path)
+    parse_entry(&contents, path, listing)
 }
 
-fn parse_entry(contents: &str, desktop_path: PathBuf) -> Option<Registered> {
+fn parse_entry(contents: &str, desktop_path: PathBuf, listing: Listing) -> Option<Registered> {
     if contents.contains('\0') {
         return None;
     }
@@ -571,6 +600,10 @@ fn parse_entry(contents: &str, desktop_path: PathBuf) -> Option<Registered> {
     let mut no_display = None;
     let mut exec = None;
     let mut activatable = None;
+    let mut wm_class = None;
+    let mut try_exec = None;
+    let mut only_in = None;
+    let mut not_in = None;
     for line in lines {
         if line.starts_with('[') {
             break;
@@ -586,6 +619,10 @@ fn parse_entry(contents: &str, desktop_path: PathBuf) -> Option<Registered> {
             "NoDisplay" => &mut no_display,
             "Exec" => &mut exec,
             "DBusActivatable" => &mut activatable,
+            "StartupWMClass" => &mut wm_class,
+            "TryExec" => &mut try_exec,
+            "OnlyShowIn" => &mut only_in,
+            "NotShowIn" => &mut not_in,
             _ => continue,
         };
         if field.replace(value.trim()).is_some() {
@@ -600,7 +637,23 @@ fn parse_entry(contents: &str, desktop_path: PathBuf) -> Option<Registered> {
     {
         return None;
     }
-    let id = desktop_string(id?)?;
+    let id = match (id, listing) {
+        (Some(id), _) => desktop_string(id)?,
+        (None, Listing::Registered) => return None,
+        (None, Listing::Installed) => {
+            let here = |desktops: &str| desktops.split(';').any(|desktop| desktop == "niri");
+            if only_in.is_some_and(|only| !here(only))
+                || not_in.is_some_and(here)
+                || try_exec.is_some_and(|program| !installed(program))
+            {
+                return None;
+            }
+            match wm_class.and_then(desktop_string) {
+                Some(class) if !class.trim().is_empty() => class,
+                _ => desktop_path.file_stem()?.to_str()?.into(),
+            }
+        }
+    };
     let name = desktop_string(name?)?;
     if id.trim().is_empty() || id.chars().any(char::is_control) || name.trim().is_empty() {
         return None;
@@ -613,6 +666,15 @@ fn parse_entry(contents: &str, desktop_path: PathBuf) -> Option<Registered> {
             .filter(|icon| !icon.trim().is_empty()),
         color: color.and_then(parse_color),
         desktop_path,
+    })
+}
+
+fn installed(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    env::var_os("PATH").is_some_and(|dirs| {
+        env::split_paths(&dirs).any(|dir| dir.is_absolute() && dir.join(program).is_file())
     })
 }
 
@@ -657,7 +719,12 @@ mod tests {
     }
 
     fn app(app_id: &str) -> Registered {
-        parse_entry(&entry(app_id), PathBuf::from("example.desktop")).unwrap()
+        parse_entry(
+            &entry(app_id),
+            PathBuf::from("example.desktop"),
+            Listing::Registered,
+        )
+        .unwrap()
     }
 
     struct Fixture(PathBuf);
@@ -754,7 +821,10 @@ mod tests {
             &format!("[Other Group]\n{}", entry("Invalid", "Ignored")),
         );
 
-        let apps = catalog(&[fixture.0.join("user"), fixture.0.join("system")]);
+        let apps = catalog(
+            &[fixture.0.join("user"), fixture.0.join("system")],
+            Listing::Registered,
+        );
         assert_eq!(
             apps.iter()
                 .map(|app| (app.id.as_str(), app.name.as_str()))
@@ -768,18 +838,46 @@ mod tests {
     }
 
     #[test]
+    fn installed_apps_need_no_registration() {
+        let fixture = Fixture::new();
+        let write = |file: &str, more: &str| {
+            fixture.write(
+                file,
+                &format!("[Desktop Entry]\nType=Application\nName={file}\nExec=x\n{more}"),
+            );
+        };
+        write("a.desktop", "");
+        write("b.desktop", "StartupWMClass=Office");
+        write("c.desktop", "StartupWMClass=Office");
+        write("d.desktop", "X-Tivi-AppId=own\nStartupWMClass=other");
+        write("hidden.desktop", "NoDisplay=true");
+        write("kde.desktop", "OnlyShowIn=KDE;");
+        write("not-here.desktop", "NotShowIn=GNOME;niri;");
+        write("gone.desktop", "TryExec=/nowhere/at/all");
+        let ids: Vec<_> = catalog(std::slice::from_ref(&fixture.0), Listing::Installed)
+            .into_iter()
+            .map(|app| app.id)
+            .collect();
+        assert_eq!(ids, ["a", "Office", "c", "own"]);
+        assert_eq!(
+            catalog(std::slice::from_ref(&fixture.0), Listing::Registered).len(),
+            1
+        );
+    }
+
+    #[test]
     fn registration_revalidation_requires_the_original_id_and_catalog_path() {
         let fixture = Fixture::new();
         let dirs = [fixture.0.join("user"), fixture.0.join("system")];
         fixture.write("system/example.desktop", &entry("example"));
-        let registered = catalog(&dirs).pop().unwrap();
-        assert!(is_registered(&registered, &dirs));
+        let registered = catalog(&dirs, Listing::Registered).pop().unwrap();
+        assert!(is_registered(&registered, &dirs, Listing::Registered));
 
         fixture.write("user/example.desktop", &entry("example"));
-        assert!(!is_registered(&registered, &dirs));
+        assert!(!is_registered(&registered, &dirs, Listing::Registered));
 
         fixture.write("system/example.desktop", &entry("different"));
-        assert!(!is_registered(&registered, &dirs[1..]));
+        assert!(!is_registered(&registered, &dirs[1..], Listing::Registered));
     }
 
     #[test]
@@ -790,6 +888,7 @@ mod tests {
                 entry("example")
             ),
             PathBuf::new(),
+            Listing::Registered,
         )
         .unwrap();
         assert_eq!(registered.icon.as_deref(), Some("/example/The Icon.png"));
@@ -798,6 +897,7 @@ mod tests {
         let registered = parse_entry(
             &format!("{}\nIcon=un\\known\nX-Tivi-Color=#12NaN3", entry("example")),
             PathBuf::new(),
+            Listing::Registered,
         )
         .unwrap();
         assert_eq!(registered.icon, None);

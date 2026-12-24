@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tivi
+Comment=Launcher and home screen for Niri
+Exec=tivi open
+TryExec=tivi
+Icon=tivi
+Terminal=false
+NoDisplay=true
+Categories=Utility;

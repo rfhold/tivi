@@ -1,0 +1,257 @@
+//! `tivi setup`: per-user files, shown before they are written.
+
+use std::error::Error;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::{fs, io, process};
+
+use crate::config;
+
+const INCLUDE: &str = "include \"./tivi.kdl\"";
+const HTPC: &str = include_str!("../config/niri-htpc.kdl");
+const PC: &str = include_str!("../config/niri-pc.kdl");
+const USAGE: &str = "usage: tivi setup htpc|pc [--yes]\n       tivi setup --undo [--yes]";
+
+/// A file's new contents, or `None` to remove it.
+struct Change {
+    path: PathBuf,
+    contents: Option<String>,
+}
+
+pub(crate) fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let mut words: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let yes = words.contains(&"--yes");
+    words.retain(|word| *word != "--yes");
+    let mode = match words[..] {
+        [mode @ ("htpc" | "pc")] => Some(mode),
+        ["--undo"] => None,
+        _ => return Err(USAGE.into()),
+    };
+    let home = config::config_home().ok_or("HOME is not set")?;
+    let changes = plan(&home, mode)?;
+    if changes.is_empty() {
+        println!("Nothing to change.");
+        return Ok(());
+    }
+    for change in &changes {
+        describe(change)?;
+    }
+    if !yes && !confirmed()? {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    let niri = home.join("niri/config.kdl");
+    let before = keep(&changes)?;
+    if let Err(error) = apply(&changes).and_then(|()| validate(&niri)) {
+        for change in &before {
+            write(change)?;
+        }
+        return Err(format!("{error}\nYour files are as they were.").into());
+    }
+    println!("Done. Niri has already reloaded its config; log out and in to start Tivi.");
+    Ok(())
+}
+
+fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> {
+    let config = config::file(home);
+    let niri = home.join("niri/config.kdl");
+    let rules = home.join("niri/tivi.kdl");
+    let current = read(&niri)?.ok_or_else(|| {
+        format!(
+            "{} does not exist. Start Niri once so it writes one.",
+            niri.display()
+        )
+    })?;
+    let mut wanted = Vec::new();
+    let without: String = current
+        .split_inclusive('\n')
+        .filter(|line| line.trim() != INCLUDE)
+        .collect();
+    if let Some(mode) = mode {
+        // Someone's own flags outlive a second run with the same mode.
+        let line = format!("mode = \"{mode}\"");
+        if !read(&config)?.is_some_and(|old| old.lines().any(|old| old.trim() == line)) {
+            wanted.push((config, Some(format!("{line}\n"))));
+        }
+        let snippet = if mode == "pc" { PC } else { HTPC };
+        wanted.push((rules, Some(snippet.into())));
+        if without == current {
+            let gap = if current.is_empty() || current.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            // Last, so that its key bindings win.
+            wanted.push((niri, Some(format!("{current}{gap}{INCLUDE}\n"))));
+        }
+    } else {
+        wanted.push((niri, Some(without)));
+        wanted.push((rules, None));
+        wanted.push((config, None));
+    }
+    let mut changes = Vec::new();
+    for (path, contents) in wanted {
+        if read(&path)? != contents {
+            changes.push(Change { path, contents });
+        }
+    }
+    Ok(changes)
+}
+
+fn read(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    match fs::read_to_string(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
+    }
+}
+
+fn describe(change: &Change) -> Result<(), Box<dyn Error>> {
+    let old = read(&change.path)?;
+    let path = change.path.display();
+    match (&old, &change.contents) {
+        (_, None) => println!("Remove {path}"),
+        (None, Some(new)) => println!("Create {path}\n{}", marked(new.lines(), '+')),
+        (Some(old), Some(new)) => {
+            println!("Change {path}");
+            let missing = |from: &str, other: &str, mark| {
+                let other: Vec<_> = other.lines().collect();
+                marked(from.lines().filter(|line| !other.contains(line)), mark)
+            };
+            print!("{}", missing(old, new, '-'));
+            println!("{}", missing(new, old, '+'));
+        }
+    }
+    Ok(())
+}
+
+fn marked<'a>(lines: impl Iterator<Item = &'a str>, mark: char) -> String {
+    lines.map(|line| format!("  {mark} {line}\n")).collect()
+}
+
+fn confirmed() -> io::Result<bool> {
+    print!("Make these changes? [y/N] ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+fn keep(changes: &[Change]) -> Result<Vec<Change>, Box<dyn Error>> {
+    changes
+        .iter()
+        .map(|change| {
+            Ok(Change {
+                path: change.path.clone(),
+                contents: read(&change.path)?,
+            })
+        })
+        .collect()
+}
+
+fn apply(changes: &[Change]) -> Result<(), Box<dyn Error>> {
+    changes.iter().try_for_each(write)
+}
+
+fn write(change: &Change) -> Result<(), Box<dyn Error>> {
+    // Dotfiles are often links, so follow them instead of replacing them.
+    let path = fs::canonicalize(&change.path).unwrap_or_else(|_| change.path.clone());
+    let Some(contents) = &change.contents else {
+        return match fs::remove_file(&change.path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        };
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut staged = path.clone().into_os_string();
+    staged.push(".tivi-new");
+    fs::write(&staged, contents)?;
+    if let Ok(metadata) = fs::metadata(&path) {
+        fs::set_permissions(&staged, metadata.permissions())?;
+    }
+    fs::rename(&staged, &path)?;
+    Ok(())
+}
+
+fn validate(niri: &Path) -> Result<(), Box<dyn Error>> {
+    let output = process::Command::new("niri")
+        .arg("validate")
+        .arg("-c")
+        .arg(niri)
+        .output()
+        .map_err(|error| format!("Could not run niri: {error}"))?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Niri rejected the new config:\n{}", reason.trim()).into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str, niri: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("tivi-setup-{}-{name}", process::id()));
+            fs::create_dir_all(path.join("niri")).unwrap();
+            fs::write(path.join("niri/config.kdl"), niri).unwrap();
+            Self(path)
+        }
+
+        fn set(&self, mode: Option<&str>) {
+            apply(&plan(&self.0, mode).unwrap()).unwrap();
+        }
+
+        fn get(&self, path: &str) -> Option<String> {
+            read(&self.0.join(path)).unwrap()
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn setup_is_repeatable_and_undo_restores_the_config() {
+        let home = Home::new("undo", "input {\n}\n");
+        home.set(Some("pc"));
+        let niri = home.get("niri/config.kdl").unwrap();
+        assert_eq!(niri, format!("input {{\n}}\n{INCLUDE}\n"));
+        assert!(plan(&home.0, Some("pc")).unwrap().is_empty());
+        home.set(None);
+        assert_eq!(home.get("niri/config.kdl").unwrap(), "input {\n}\n");
+        assert_eq!(home.get("niri/tivi.kdl"), None);
+        assert_eq!(home.get("tivi/config.toml"), None);
+    }
+
+    #[test]
+    fn own_flags_survive_a_second_run() {
+        let home = Home::new("flags", "");
+        let own = "mode = \"pc\"\n[flags]\nnotifications = true\n";
+        fs::create_dir_all(home.0.join("tivi")).unwrap();
+        fs::write(home.0.join("tivi/config.toml"), own).unwrap();
+        home.set(Some("pc"));
+        assert_eq!(home.get("tivi/config.toml").unwrap(), own);
+        home.set(Some("htpc"));
+        assert_eq!(home.get("tivi/config.toml").unwrap(), "mode = \"htpc\"\n");
+    }
+
+    #[test]
+    fn linked_dotfiles_stay_linked() {
+        let home = Home::new("links", "");
+        let link = home.0.join("niri/config.kdl");
+        let real = home.0.join("real.kdl");
+        fs::rename(&link, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        home.set(Some("htpc"));
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), format!("{INCLUDE}\n"));
+    }
+}

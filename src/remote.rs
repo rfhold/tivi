@@ -33,6 +33,23 @@ impl Remote {
     }
 }
 
+/// Asks the running Tivi to show Home. False if none is running.
+pub(crate) fn show_home() -> bool {
+    let call = async {
+        let connection = Connection::session().await?;
+        connection
+            .call_method(Some(SERVICE), PATH, Some(SERVICE), "Home", &())
+            .await
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .is_ok_and(|runtime| {
+            runtime
+                .block_on(async { matches!(time::timeout(CONNECT_TIMEOUT, call).await, Ok(Ok(_))) })
+        })
+}
+
 pub(crate) fn subscription() -> Subscription<()> {
     Subscription::run(events)
 }

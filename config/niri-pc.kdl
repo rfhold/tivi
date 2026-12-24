@@ -1,0 +1,13 @@
+// Written by `tivi setup pc`. Put your own changes in another file.
+spawn-at-startup "systemctl" "--user" "start" "tivi-overlay.service"
+
+window-rule {
+    match app-id="^tivi$"
+    open-floating true
+    default-column-width { fixed 1100; }
+    default-window-height { fixed 700; }
+}
+
+binds {
+    Mod+Space repeat=false hotkey-overlay-title="Open Tivi" { spawn "tivi" "open"; }
+}

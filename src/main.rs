@@ -1,9 +1,11 @@
 mod apps;
+mod config;
 mod device;
 mod dots;
 mod overlay;
 mod remote;
 mod settings;
+mod setup;
 mod tray;
 mod ui;
 mod wifi_form;
@@ -121,20 +123,41 @@ enum Message {
     Shimmer,
 }
 
-fn main() -> iced::Result {
-    if std::env::args().nth(1).as_deref() == Some("overlay") {
-        if let Err(error) = overlay::run() {
-            eprintln!("tivi overlay: {error}");
-            std::process::exit(1);
+fn main() {
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    let result = match arguments.first().map(String::as_str) {
+        None => home(),
+        Some("overlay") => overlay::run(),
+        Some("setup") => setup::run(&arguments[1..]),
+        // Shows the Tivi that is running, or becomes it.
+        Some("open") if remote::show_home() => Ok(()),
+        Some("open") => home(),
+        Some("--version") => {
+            println!("tivi {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
         }
-        return Ok(());
+        Some(_) => Err("usage: tivi [open | overlay | setup | --version]".into()),
+    };
+    if let Err(error) = result {
+        eprintln!("tivi: {error}");
+        std::process::exit(1);
     }
+}
+
+fn home() -> Result<(), Box<dyn std::error::Error>> {
+    let mut settings = window::Settings {
+        decorations: false,
+        ..Default::default()
+    };
+    settings.platform_specific.application_id = "tivi".into();
     iced::application(Tivi::new, Tivi::update, Tivi::view)
+        .window(settings)
         .title("tivi")
         .theme(Theme::Dark)
         .exit_on_close_request(false)
         .subscription(Tivi::subscription)
-        .run()
+        .run()?;
+    Ok(())
 }
 
 impl Tivi {
@@ -196,7 +219,11 @@ impl Tivi {
             return Task::none();
         }
         match message {
-            Message::Opened(id) => return window::set_mode(id, window::Mode::Fullscreen),
+            Message::Opened(id) => {
+                if config::flags().fullscreen_home {
+                    return window::set_mode(id, window::Mode::Fullscreen);
+                }
+            }
             Message::CloseRequested(id) => {
                 self.close_requested = Some(id);
                 if self.wifi.as_ref().is_some_and(|setup| !setup.busy) {

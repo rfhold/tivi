@@ -36,10 +36,37 @@ Tell the agent how to behave, for example "from now on, keep answers short" or "
 
 The `agent` directory holds the scripts, the OpenCode configuration, and the user services. Run `deploy-files.sh` from a copy of that directory on the MeLE to install them, then restart the OpenCode service. Hex, OpenCode, `computer-use`, and the Niri bindings are set up separately.
 
-From a Niri session, run:
+## Install
+
+On an Arch-based system with Niri, build the package and install it:
 
 ```sh
-cargo run
+just package
+sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 ```
 
-Use Niri’s close-window shortcut (default `Mod+Q`) to exit.
+Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` removes all three.
+
+In PC mode, Mod+Space opens Tivi. `tivi open` does the same from a script.
+
+A mode is a set of defaults. Override any of them in `~/.config/tivi/config.toml`, then restart Tivi:
+
+```toml
+mode = "pc"
+
+[flags]
+notifications = true
+```
+
+| Flag | `htpc` | `pc` | Effect |
+|---|---|---|---|
+| `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
+| `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
+| `notifications` | true | false | The overlay shows app notifications |
+| `volume_display` | true | false | The overlay shows volume changes |
+
+PC mode leaves notifications and volume to your desktop shell for now.
+
+## Develop
+
+From a Niri session, run `cargo run`. Use Niri’s close-window shortcut (default `Mod+Q`) to exit. `just check` runs the formatter, lints, and tests.
