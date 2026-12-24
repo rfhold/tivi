@@ -1,7 +1,0 @@
-[Unit]
-Description=Tivi agent overlay
-
-[Service]
-ExecStart=/usr/local/bin/tivi overlay
-Restart=on-failure
-RestartSec=2

@@ -39,7 +39,15 @@ The `agent` directory holds the scripts, the OpenCode configuration, and the use
 
 ## Install
 
-On an Arch-based system with Niri, build the package and install it:
+On an Arch-based system with Niri, import the [signing key](https://git.holdenitdown.net/api/packages/rfhold/arch/repository.key) with `pacman-key --add`, check that its fingerprint is `CCB4720047B4EC562427C25900CE9E4919AD3CB3`, and sign it with `pacman-key --lsign-key`. Add this to `/etc/pacman.conf`, then run `sudo pacman -Syu tivi`:
+
+```ini
+[rfhold.tivi.git.holdenitdown.net]
+SigLevel = Required
+Server = https://git.holdenitdown.net/api/packages/rfhold/arch/tivi/$arch
+```
+
+To build it yourself instead:
 
 ```sh
 just package
@@ -77,6 +85,10 @@ notifications = true
 | `volume_display` | true | false | The overlay shows volume changes |
 
 PC mode leaves notifications and volume to your desktop shell for now.
+
+## Publish
+
+Raise the version in `Cargo.toml`, or `release` in `packaging/version.sh`, and commit. Then run `just package` and, with `FORGEJO_ACCESS_TOKEN` set, `just publish linux`. A published version cannot be replaced.
 
 ## Develop
 
