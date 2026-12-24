@@ -1,5 +1,5 @@
 // Written by `tivi setup pc`. Put your own changes in another file.
-spawn-at-startup "systemctl" "--user" "start" "tivi-desktop.service" "tivi-overlay.service" "tivi-bar.service"
+spawn-at-startup "systemctl" "--user" "start" "tivi-desktop.service" "tivi-overlay.service" "tivi-bar.service" "tivi-idle.service"
 
 window-rule {
     match app-id="^tivi$"
@@ -12,6 +12,7 @@ binds {
     Mod+Space repeat=false hotkey-overlay-title="Open Tivi" { spawn "tivi" "open"; }
     Mod+S repeat=false hotkey-overlay-title="Quick controls" { spawn "tivi" "controls"; }
     Mod+N repeat=false hotkey-overlay-title="Notifications" { spawn "tivi" "notifications"; }
+    Mod+Alt+L repeat=false hotkey-overlay-title="Lock the screen" { spawn "systemctl" "--user" "start" "tivi-lock.service"; }
 
     XF86AudioRaiseVolume allow-when-locked=true { spawn "tivi" "volume" "up"; }
     XF86AudioLowerVolume allow-when-locked=true { spawn "tivi" "volume" "down"; }

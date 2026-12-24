@@ -30,6 +30,26 @@ pub(crate) struct Flags {
     pub(crate) notifications: bool,
     /// The overlay shows volume changes.
     pub(crate) volume_display: bool,
+    /// The screen locks when idle and before sleep.
+    pub(crate) idle_lock: bool,
+}
+
+/// Minutes without input; 0 is never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Idle {
+    pub(crate) lock_after: u32,
+    /// Only on battery.
+    pub(crate) sleep_after: u32,
+}
+
+impl Default for Idle {
+    fn default() -> Self {
+        Self {
+            lock_after: 10,
+            sleep_after: 20,
+        }
+    }
 }
 
 impl Mode {
@@ -43,6 +63,7 @@ impl Mode {
                 bar: false,
                 notifications: true,
                 volume_display: true,
+                idle_lock: false,
             },
             Self::Pc => Flags {
                 fullscreen_home: false,
@@ -52,6 +73,7 @@ impl Mode {
                 bar: true,
                 notifications: true,
                 volume_display: true,
+                idle_lock: true,
             },
         }
     }
@@ -64,6 +86,8 @@ struct File {
     mode: Mode,
     #[serde(default)]
     flags: Overrides,
+    #[serde(default)]
+    idle: Idle,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -76,12 +100,13 @@ struct Overrides {
     bar: Option<bool>,
     notifications: Option<bool>,
     volume_display: Option<bool>,
+    idle_lock: Option<bool>,
 }
 
-fn parse(contents: &str) -> Result<Flags, toml::de::Error> {
-    let File { mode, flags } = toml::from_str(contents)?;
+fn parse(contents: &str) -> Result<(Flags, Idle), toml::de::Error> {
+    let File { mode, flags, idle } = toml::from_str(contents)?;
     let preset = mode.flags();
-    Ok(Flags {
+    let flags = Flags {
         fullscreen_home: flags.fullscreen_home.unwrap_or(preset.fullscreen_home),
         summoned: flags.summoned.unwrap_or(preset.summoned),
         all_apps: flags.all_apps.unwrap_or(preset.all_apps),
@@ -89,18 +114,29 @@ fn parse(contents: &str) -> Result<Flags, toml::de::Error> {
         bar: flags.bar.unwrap_or(preset.bar),
         notifications: flags.notifications.unwrap_or(preset.notifications),
         volume_display: flags.volume_display.unwrap_or(preset.volume_display),
-    })
+        idle_lock: flags.idle_lock.unwrap_or(preset.idle_lock),
+    };
+    Ok((flags, idle))
 }
 
 /// Read once; changes apply when Tivi restarts.
 pub(crate) fn flags() -> Flags {
+    settings().0
+}
+
+pub(crate) fn idle() -> Idle {
+    settings().1
+}
+
+fn settings() -> (Flags, Idle) {
+    let preset = (Mode::default().flags(), Idle::default());
     if cfg!(test) {
-        return Mode::default().flags();
+        return preset;
     }
-    static FLAGS: OnceLock<Flags> = OnceLock::new();
-    *FLAGS.get_or_init(|| {
+    static SETTINGS: OnceLock<(Flags, Idle)> = OnceLock::new();
+    *SETTINGS.get_or_init(|| {
         let Some(path) = config_home().map(|home| file(&home)) else {
-            return Mode::default().flags();
+            return preset;
         };
         let contents = match std::fs::read_to_string(&path) {
             Ok(contents) => contents,
@@ -108,12 +144,12 @@ pub(crate) fn flags() -> Flags {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     eprintln!("tivi: could not read {}: {error}", path.display());
                 }
-                return Mode::default().flags();
+                return preset;
             }
         };
         parse(&contents).unwrap_or_else(|error| {
             eprintln!("tivi: ignoring {}: {error}", path.display());
-            Mode::default().flags()
+            preset
         })
     })
 }
@@ -137,14 +173,17 @@ mod tests {
 
     #[test]
     fn no_settings_keep_the_tv_as_it_was() {
-        assert_eq!(parse("").unwrap(), Mode::Htpc.flags());
+        assert_eq!(parse("").unwrap().0, Mode::Htpc.flags());
         assert!(Mode::Htpc.flags().fullscreen_home);
         assert!(!Mode::Htpc.flags().all_apps);
     }
 
     #[test]
     fn a_flag_overrides_only_itself() {
-        let flags = parse("mode = \"pc\"\n[flags]\nnotifications = false").unwrap();
+        let (flags, idle) =
+            parse("mode = \"pc\"\n[flags]\nnotifications = false\n[idle]\nsleep_after = 0")
+                .unwrap();
+        assert_eq!((idle.lock_after, idle.sleep_after), (10, 0));
         assert_eq!(
             flags,
             Flags {

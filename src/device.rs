@@ -175,6 +175,43 @@ pub(crate) async fn set_backlight(backlight: Backlight, percent: u32) -> Result<
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Battery {
+    pub(crate) percent: u32,
+    pub(crate) charging: bool,
+    /// Running on it, with no charger in.
+    pub(crate) draining: bool,
+}
+
+pub(crate) fn battery() -> Option<Battery> {
+    let supplies = std::fs::read_dir("/sys/class/power_supply").ok()?;
+    supplies.flatten().find_map(|supply| {
+        let read = |file: &str| {
+            std::fs::read_to_string(supply.path().join(file))
+                .ok()
+                .map(|text| text.trim().to_owned())
+        };
+        // A mouse or keyboard says "Device" here.
+        let own = read("type")? == "Battery" && read("scope").is_none_or(|scope| scope != "Device");
+        let status = read("status")?;
+        own.then_some(Battery {
+            percent: read("capacity")?.parse().ok()?,
+            charging: status == "Charging",
+            draining: status == "Discharging",
+        })
+    })
+}
+
+pub(crate) fn caps_lock() -> bool {
+    std::fs::read_dir("/sys/class/leds").is_ok_and(|lights| {
+        lights.flatten().any(|light| {
+            light.file_name().to_string_lossy().ends_with("::capslock")
+                && std::fs::read_to_string(light.path().join("brightness"))
+                    .is_ok_and(|on| on.trim() != "0")
+        })
+    })
+}
+
 fn parse_volume(output: &str) -> Result<(u32, bool), String> {
     let invalid = || "wpctl returned an invalid volume or mute state".to_owned();
     let mut fields = output.split_whitespace();

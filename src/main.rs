@@ -6,8 +6,10 @@ mod dots;
 mod glide;
 mod keys;
 mod launcher;
+mod lock;
 mod overlay;
 mod remote;
+mod session;
 mod settings;
 mod setup;
 mod status;
@@ -152,14 +154,20 @@ fn main() {
         None => home(None),
         Some("overlay") => overlay::run(),
         // Their services start either way; the flags decide.
-        Some(part @ ("bar" | "desktop"))
-            if !(if part == "bar" { config::flags().bar } else { config::flags().desktop }) =>
+        Some(part @ ("bar" | "desktop" | "idle"))
+            if !match part {
+                "bar" => config::flags().bar,
+                "desktop" => config::flags().desktop,
+                _ => config::flags().idle_lock,
+            } =>
         {
             println!("tivi: the {part} flag is off");
             Ok(())
         }
         Some("bar") => bar::run(),
         Some("desktop") => desktop(),
+        Some("idle") => session::run(),
+        Some("lock") => lock::run(),
         Some(panel @ ("controls" | "notifications")) => bar::show(panel),
         Some("setup") => setup::run(&arguments[1..]),
         // Shows the Tivi that is running, or becomes it.
@@ -177,7 +185,7 @@ fn main() {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(_) => Err("usage: tivi [open | controls | notifications | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
+        Some(_) => Err("usage: tivi [open | controls | notifications | lock | idle | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
     };
     if let Err(error) = result {
         eprintln!("tivi: {error}");

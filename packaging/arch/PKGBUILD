@@ -3,7 +3,7 @@ pkgver=${TIVI_VERSION:?run packaging/package.sh}
 pkgrel=${TIVI_RELEASE:?run packaging/package.sh}
 pkgdesc='Launcher, bar, home screen, and overlay for Niri'
 arch=('x86_64')
-depends=('glib2' 'glibc' 'libgcc' 'libpulse' 'libxkbcommon' 'niri' 'ttf-font' 'vulkan-icd-loader' 'wayland' 'wireplumber')
+depends=('glib2' 'glibc' 'libgcc' 'libpulse' 'libxkbcommon' 'niri' 'pam' 'ttf-font' 'vulkan-icd-loader' 'wayland' 'wireplumber')
 optdepends=('vulkan-driver: smooth drawing on the GPU'
             'networkmanager: Wi-Fi and network settings'
             'bluez: Bluetooth settings'
@@ -26,5 +26,8 @@ package() {
     install -Dm644 "$assets/tivi-overlay.service" "$pkgdir/usr/lib/systemd/user/tivi-overlay.service"
     install -Dm644 "$assets/tivi-desktop.service" "$pkgdir/usr/lib/systemd/user/tivi-desktop.service"
     install -Dm644 "$assets/tivi-bar.service" "$pkgdir/usr/lib/systemd/user/tivi-bar.service"
+    install -Dm644 "$assets/tivi-idle.service" "$pkgdir/usr/lib/systemd/user/tivi-idle.service"
+    install -Dm644 "$assets/tivi-lock.service" "$pkgdir/usr/lib/systemd/user/tivi-lock.service"
+    install -Dm644 "$assets/tivi-lock.pam" "$pkgdir/usr/lib/pam.d/tivi-lock"
     install -Dm644 "$TIVI_REPO/README.md" "$pkgdir/usr/share/doc/tivi/README.md"
 }

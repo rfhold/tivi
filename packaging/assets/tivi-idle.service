@@ -1,0 +1,8 @@
+[Unit]
+Description=Tivi idle lock
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/tivi idle
+Restart=on-failure
+RestartSec=2

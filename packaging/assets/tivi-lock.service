@@ -1,0 +1,13 @@
+[Unit]
+Description=Tivi lock screen
+PartOf=graphical-session.target
+# Niri keeps the session locked until this comes back, so never stop trying.
+StartLimitIntervalSec=0
+
+[Service]
+# Ready once the lock screen is showing.
+Type=notify
+ExecStart=/usr/bin/tivi lock
+TimeoutStartSec=15
+Restart=on-failure
+RestartSec=1
