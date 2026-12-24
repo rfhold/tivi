@@ -77,7 +77,7 @@ A mode is a set of defaults. Override any of them in `~/.config/tivi/config.toml
 mode = "pc"
 
 [flags]
-notifications = true
+volume_display = false
 ```
 
 | Flag | `htpc` | `pc` | Effect |
@@ -85,8 +85,8 @@ notifications = true
 | `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
 | `summoned` | false | true | `tivi open` shows the launcher panel instead of Home, and it closes after use |
 | `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
-| `desktop` | false | true | Home is part of the desktop session, behind every window. With `bar`, it lists only apps |
-| `bar` | false | true | Tivi has a bar, so toasts leave room for it |
+| `desktop` | false | true | Home is the desktop, behind every window. With `bar`, it lists only apps |
+| `bar` | false | true | Tivi shows its bar and panels |
 | `notifications` | true | true | The overlay shows app notifications |
 | `volume_display` | true | true | The overlay shows volume changes |
 

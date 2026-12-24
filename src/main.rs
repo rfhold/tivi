@@ -149,6 +149,13 @@ fn main() {
     let result = match arguments.first().map(String::as_str) {
         None => home(None),
         Some("overlay") => overlay::run(),
+        // Their services start either way; the flags decide.
+        Some(part @ ("bar" | "desktop"))
+            if !(if part == "bar" { config::flags().bar } else { config::flags().desktop }) =>
+        {
+            println!("tivi: the {part} flag is off");
+            Ok(())
+        }
         Some("bar") => bar::run(),
         Some("desktop") => desktop(),
         Some(panel @ ("controls" | "notifications")) => bar::show(panel),
