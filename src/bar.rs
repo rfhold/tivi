@@ -511,13 +511,7 @@ impl Bar {
         self.scrolled = 0.0;
         let mut tasks = Vec::new();
         if panel == Panel::Controls {
-            // The brightness of a display that is off does nothing.
-            let built_in = self
-                .desk
-                .outputs()
-                .iter()
-                .any(|output| output.starts_with("eDP") || output.starts_with("LVDS"));
-            self.backlight = built_in.then(device::backlight).flatten();
+            self.backlight = device::backlight();
             tasks.push(Task::perform(night_light(), Message::Night));
         }
         if let Some((_, open)) = &mut self.open {

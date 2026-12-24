@@ -4,6 +4,7 @@ mod config;
 mod device;
 mod dots;
 mod glide;
+mod keys;
 mod launcher;
 mod overlay;
 mod remote;
@@ -166,6 +167,12 @@ fn main() {
         Some("open") if remote::show_home() => Ok(()),
         Some("open") => home(None),
         Some(word) if page(word).is_some() => home(page(word)),
+        Some("volume" | "mic" | "brightness" | "media") => {
+            let words: Vec<_> = arguments.iter().map(String::as_str).collect();
+            keys::run(&words).unwrap_or_else(|| {
+                Err("usage: tivi volume up|down|mute, mic mute, brightness up|down, or media play|next|previous|stop".into())
+            })
+        }
         Some("--version") => {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())

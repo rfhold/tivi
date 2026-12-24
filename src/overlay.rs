@@ -45,7 +45,7 @@ enum Command {
     Clear,
     Level {
         percent: u32,
-        muted: bool,
+        label: String,
     },
     Notify(Notice),
     CloseNotice(u32),
@@ -187,8 +187,8 @@ impl Overlay {
                 self.slots[STATUS] = None;
                 self.slots[NOTE] = None;
             }
-            Command::Level { percent, muted } => {
-                if let Err(error) = self.show_level(percent, muted, handle) {
+            Command::Level { percent, label } => {
+                if let Err(error) = self.show_level(percent, label, handle) {
                     eprintln!("tivi overlay: {error}");
                 }
             }
@@ -280,13 +280,13 @@ impl Overlay {
     fn show_level(
         &mut self,
         percent: u32,
-        muted: bool,
+        label: String,
         handle: &QueueHandle<Self>,
     ) -> Result<(), Box<dyn Error>> {
         let low = self.slots[STATUS].is_some();
         let content = Content::Level {
             percent,
-            muted,
+            label,
             low,
         };
         let shown = self.show(content, LEVEL_TIME, handle)?;

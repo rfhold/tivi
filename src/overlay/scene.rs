@@ -108,7 +108,7 @@ pub(super) enum Content {
     /// The volume, or `low` to clear something at the top.
     Level {
         percent: u32,
-        muted: bool,
+        label: String,
         low: bool,
     },
     Highlight {
@@ -242,9 +242,9 @@ impl Card {
             } => toast(text, (title, body), *urgent, *top, screen, scale),
             Content::Level {
                 percent,
-                muted,
+                label,
                 low,
-            } => level(text, *percent, *muted, *low, screen, scale),
+            } => level(text, *percent, label, *low, screen, scale),
             _ => message(text, content, screen, scale),
         };
         Self::compose(text, layout, screen, scale)
@@ -591,12 +591,13 @@ fn shorten(words: &str, limit: usize) -> String {
 fn level(
     text: &mut Text,
     percent: u32,
-    muted: bool,
+    label: &str,
     low: bool,
     screen: (f32, f32),
     scale: f32,
 ) -> Layout {
-    const COLUMNS: u32 = 46;
+    // Fixed widths, so the dots stay put while the number changes.
+    let columns = if label.len() > 6 { 30 } else { 46 };
     let middle = if low {
         screen.1 - EDGE - LEVEL.1 / 2.0
     } else {
@@ -608,8 +609,8 @@ fn level(
         w: LEVEL.0,
         h: LEVEL.1,
     };
-    let filled = if muted { 0 } else { percent.min(100) * COLUMNS };
-    let dots = (0..COLUMNS)
+    let filled = percent.min(100) * columns;
+    let dots = (0..columns)
         .flat_map(|column| (0..5).map(move |row| (column, row)))
         .map(|(column, row)| {
             let off = row as f32 - 2.0;
@@ -625,12 +626,7 @@ fn level(
             }
         })
         .collect();
-    let label = if muted {
-        "Muted".into()
-    } else {
-        format!("{percent}%")
-    };
-    let (buffer, size) = set(text, &label, &NOTE, LEVEL.0, scale);
+    let (buffer, size) = set(text, label, &NOTE, LEVEL.0, scale);
     let words = vec![Words {
         buffer,
         at: (plate.x + plate.w - 18.0 - size.0, middle - size.1 / 2.0),

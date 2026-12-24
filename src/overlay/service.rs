@@ -166,6 +166,14 @@ impl Overlay {
         )
     }
 
+    /// A level from 0 to 100, for the brightness and microphone keys.
+    fn level(&self, percent: u32, label: &str) -> fdo::Result<()> {
+        self.send(Command::Level {
+            percent: percent.min(100),
+            label: words(label),
+        })
+    }
+
     /// Removes the highlight or arrow and keeps the status.
     fn clear_note(&self) -> fdo::Result<()> {
         self.send(Command::ClearNote)
@@ -430,7 +438,14 @@ async fn follow_volume(
         if last.replace(now) != Some(now) {
             let (percent, muted) = now;
             commands
-                .send(Command::Level { percent, muted })
+                .send(Command::Level {
+                    percent: if muted { 0 } else { percent },
+                    label: if muted {
+                        "Muted".into()
+                    } else {
+                        format!("{percent}%")
+                    },
+                })
                 .map_err(|_| "the overlay has stopped")?;
         }
     }

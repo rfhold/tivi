@@ -12,4 +12,16 @@ binds {
     Mod+Space repeat=false hotkey-overlay-title="Open Tivi" { spawn "tivi" "open"; }
     Mod+S repeat=false hotkey-overlay-title="Quick controls" { spawn "tivi" "controls"; }
     Mod+N repeat=false hotkey-overlay-title="Notifications" { spawn "tivi" "notifications"; }
+
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "tivi" "volume" "up"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "tivi" "volume" "down"; }
+    XF86AudioMute repeat=false allow-when-locked=true { spawn "tivi" "volume" "mute"; }
+    XF86AudioMicMute repeat=false allow-when-locked=true { spawn "tivi" "mic" "mute"; }
+    XF86AudioPlay repeat=false allow-when-locked=true { spawn "tivi" "media" "play"; }
+    XF86AudioPause repeat=false allow-when-locked=true { spawn "tivi" "media" "play"; }
+    XF86AudioStop repeat=false allow-when-locked=true { spawn "tivi" "media" "stop"; }
+    XF86AudioNext repeat=false allow-when-locked=true { spawn "tivi" "media" "next"; }
+    XF86AudioPrev repeat=false allow-when-locked=true { spawn "tivi" "media" "previous"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "tivi" "brightness" "up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "tivi" "brightness" "down"; }
 }

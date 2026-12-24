@@ -679,6 +679,21 @@ pub(crate) async fn play(player: String, method: &'static str) -> Result<(), Str
     call(false, &player, PLAYER_PATH, interface, method, &()).await
 }
 
+/// Sends this to the player that is playing, or was last paused.
+pub(crate) async fn control_media(method: &'static str) -> Result<(), String> {
+    let connection = Connection::session()
+        .await
+        .map_err(|error| error.to_string())?;
+    match media(&connection).await {
+        Update::Media(Some(media)) => play(media.player, method).await,
+        _ => Ok(()),
+    }
+}
+
+pub(crate) async fn show_level(percent: u32, label: &str) -> Result<(), String> {
+    history("Level", &(percent, label)).await
+}
+
 pub(crate) async fn set_quiet(quiet: bool) -> Result<(), String> {
     history("SetQuiet", &(quiet,)).await
 }

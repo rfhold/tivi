@@ -129,7 +129,16 @@ pub(crate) struct Backlight {
     pub(crate) percent: u32,
 }
 
+/// `None` when that display is off or missing, since changing it does nothing.
 pub(crate) fn backlight() -> Option<Backlight> {
+    let displays = std::fs::read_dir("/sys/class/drm").ok()?;
+    displays.flatten().find(|display| {
+        let name = display.file_name();
+        let name = name.to_string_lossy();
+        (name.contains("-eDP-") || name.contains("-LVDS-"))
+            && std::fs::read_to_string(display.path().join("enabled"))
+                .is_ok_and(|state| state.trim() == "enabled")
+    })?;
     let folder = std::fs::read_dir("/sys/class/backlight").ok()?;
     let path = folder.flatten().map(|entry| entry.path()).min()?;
     let number = |file: &str| -> Option<u32> {
