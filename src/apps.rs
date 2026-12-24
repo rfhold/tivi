@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
@@ -58,9 +59,151 @@ impl Registered {
     }
 }
 
+/// A window on the desktop, for the launcher.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenWindow {
+    pub(crate) id: u64,
+    pub(crate) app_id: String,
+    pub(crate) title: String,
+    pub(crate) place: Place,
+    /// Higher is more recent.
+    pub(crate) recency: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// On the workspace in use.
+    Here,
+    Workspace(String),
+    /// On another display.
+    Elsewhere(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct Workspace {
+    id: u64,
+    idx: u8,
+    name: Option<String>,
+    output: Option<String>,
+    is_focused: bool,
+}
+
+pub(crate) async fn installed() -> Vec<Registered> {
+    tokio::task::spawn_blocking(|| catalog(&current_application_dirs(), listing()))
+        .await
+        .unwrap_or_default()
+}
+
+/// Open windows, the last one used before the current one first.
+pub(crate) async fn open() -> Result<Vec<OpenWindow>, String> {
+    let workspaces = async {
+        let mut command = niri()?;
+        command.arg("workspaces");
+        read_json::<Vec<Workspace>>(command).await
+    };
+    let (windows, workspaces) = tokio::try_join!(windows(), workspaces)?;
+    Ok(placed(windows, &workspaces))
+}
+
+fn placed(mut windows: Vec<Window>, workspaces: &[Workspace]) -> Vec<OpenWindow> {
+    windows.sort_by(|a, b| {
+        (&b.focus_timestamp, Reverse(b.id)).cmp(&(&a.focus_timestamp, Reverse(a.id)))
+    });
+    let here = workspaces.iter().find(|workspace| workspace.is_focused);
+    let count = windows.len();
+    let mut open: Vec<_> = windows
+        .into_iter()
+        .enumerate()
+        .map(|(index, window)| {
+            let workspace = workspaces
+                .iter()
+                .find(|workspace| Some(workspace.id) == window.workspace_id);
+            let place = match (workspace, here) {
+                (Some(there), Some(here)) if there.id == here.id => Place::Here,
+                (Some(there), Some(here)) if there.output != here.output => {
+                    Place::Elsewhere(there.output.clone().unwrap_or_default())
+                }
+                (Some(there), _) => {
+                    Place::Workspace(there.name.clone().unwrap_or_else(|| there.idx.to_string()))
+                }
+                (None, _) => Place::Here,
+            };
+            let app_id = window.app_id.unwrap_or_default();
+            OpenWindow {
+                id: window.id,
+                title: window
+                    .title
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| app_id.clone()),
+                app_id,
+                place,
+                recency: (count - index) as u64,
+            }
+        })
+        .collect();
+    if !open.is_empty() {
+        // The one in use is the least useful to switch to.
+        open.rotate_left(1);
+    }
+    open
+}
+
+pub(crate) async fn focus_window(id: u64) -> Result<(), String> {
+    focus(id).await
+}
+
+pub(crate) async fn close_window(id: u64) -> Result<(), String> {
+    LocalCommands.close(id).await
+}
+
+/// Moves a window to the workspace in use, on whichever display, and focuses it.
+pub(crate) async fn bring_here(id: u64) -> Result<(), String> {
+    let mut command = niri()?;
+    command.arg("workspaces");
+    let workspaces: Vec<Workspace> = read_json(command).await?;
+    let here = workspaces
+        .iter()
+        .find(|workspace| workspace.is_focused)
+        .ok_or("no workspace is focused")?;
+    // The command line can only name workspaces on the window's own display.
+    let request = serde_json::json!({ "Action": { "MoveWindowToWorkspace": {
+        "window_id": id, "focus": false, "reference": { "Id": here.id },
+    } } });
+    ask(&request.to_string()).await?;
+    focus(id).await
+}
+
+async fn ask(request: &str) -> Result<(), String> {
+    let path = env::var_os("NIRI_SOCKET").ok_or("NIRI_SOCKET is not set")?;
+    timeout(IPC_TIMEOUT, async {
+        let mut socket = BufReader::new(UnixStream::connect(path).await?);
+        socket.write_all(format!("{request}\n").as_bytes()).await?;
+        let mut reply = String::new();
+        socket.read_line(&mut reply).await?;
+        Ok::<_, std::io::Error>(reply)
+    })
+    .await
+    .map_err(|_| "Niri timed out".to_owned())?
+    .map_err(|error| format!("Could not reach Niri: {error}"))
+    .and_then(|reply| {
+        reply
+            .contains("\"Ok\"")
+            .then_some(())
+            .ok_or_else(|| format!("Niri refused: {}", reply.trim()))
+    })
+}
+
+/// Starts an app whether or not it is already open.
+pub(crate) async fn start(app: Registered) -> Result<(), String> {
+    validate_registration(&app).await?;
+    launch(&app).await
+}
+
 #[derive(Debug, Deserialize)]
 struct Window {
     id: u64,
+    title: Option<String>,
+    workspace_id: Option<u64>,
     app_id: Option<String>,
     pid: Option<i32>,
     is_focused: bool,
@@ -357,7 +500,11 @@ async fn windows() -> Result<Vec<Window>, String> {
     read_windows(command).await
 }
 
-async fn read_windows(mut command: Command) -> Result<Vec<Window>, String> {
+async fn read_windows(command: Command) -> Result<Vec<Window>, String> {
+    read_json(command).await
+}
+
+async fn read_json<T: serde::de::DeserializeOwned>(mut command: Command) -> Result<T, String> {
     let bytes = timeout(IPC_TIMEOUT, async {
         let mut child = command
             .kill_on_drop(true)
@@ -648,7 +795,7 @@ fn parse_entry(contents: &str, desktop_path: PathBuf, listing: Listing) -> Optio
             let here = |desktops: &str| desktops.split(';').any(|desktop| desktop == "niri");
             if only_in.is_some_and(|only| !here(only))
                 || not_in.is_some_and(here)
-                || try_exec.is_some_and(|program| !installed(program))
+                || try_exec.is_some_and(|program| !on_path(program))
             {
                 return None;
             }
@@ -673,7 +820,7 @@ fn parse_entry(contents: &str, desktop_path: PathBuf, listing: Listing) -> Optio
     })
 }
 
-fn installed(program: &str) -> bool {
+fn on_path(program: &str) -> bool {
     if program.contains('/') {
         return Path::new(program).is_file();
     }
@@ -842,6 +989,38 @@ mod tests {
     }
 
     #[test]
+    fn open_windows_start_with_the_one_used_before_this() {
+        let windows: Vec<Window> = serde_json::from_str(
+            r#"[
+            {"id":1,"title":"old","app_id":"a","pid":1,"workspace_id":10,"is_focused":false,"focus_timestamp":{"secs":1,"nanos":0}},
+            {"id":2,"title":"now","app_id":"b","pid":1,"workspace_id":10,"is_focused":true,"focus_timestamp":{"secs":9,"nanos":0}},
+            {"id":3,"title":" ","app_id":"c","pid":1,"workspace_id":11,"is_focused":false,"focus_timestamp":{"secs":5,"nanos":0}},
+            {"id":4,"title":"tv","app_id":"d","pid":1,"workspace_id":12,"is_focused":false,"focus_timestamp":null}
+        ]"#,
+        )
+        .unwrap();
+        let workspaces: Vec<Workspace> = serde_json::from_str(
+            r#"[
+            {"id":10,"idx":1,"name":null,"output":"eDP-1","is_focused":true},
+            {"id":11,"idx":2,"name":null,"output":"eDP-1","is_focused":false},
+            {"id":12,"idx":1,"name":"tv","output":"DP-7","is_focused":false}
+        ]"#,
+        )
+        .unwrap();
+        let open = placed(windows, &workspaces);
+        let ids: Vec<_> = open.iter().map(|window| window.id).collect();
+        assert_eq!(ids, [3, 1, 4, 2]);
+        assert_eq!(open[0].title, "c");
+        assert_eq!(open[0].place, Place::Workspace("2".into()));
+        assert_eq!(open[1].place, Place::Here);
+        assert_eq!(open[2].place, Place::Elsewhere("DP-7".into()));
+        assert_eq!(
+            open.iter().max_by_key(|window| window.recency).unwrap().id,
+            2
+        );
+    }
+
+    #[test]
     fn installed_apps_need_no_registration() {
         let fixture = Fixture::new();
         let write = |file: &str, more: &str| {
@@ -999,6 +1178,8 @@ mod tests {
     fn window(id: u64, app_id: &str) -> Window {
         Window {
             id,
+            title: None,
+            workspace_id: None,
             app_id: Some(app_id.into()),
             pid: None,
             is_focused: false,

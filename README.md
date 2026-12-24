@@ -48,7 +48,16 @@ sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 
 Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds one `include` line to `niri/config.kdl`. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` removes all three.
 
-In PC mode, Mod+Space opens Tivi. `tivi open` does the same from a script.
+In PC mode, Mod+Space opens the launcher, and pressing it again closes it. `tivi open` does the same from a script. Type to search open windows, apps, and settings. The window you used before this one comes first, so Mod+Space then Enter switches back to it.
+
+| Key | On a window | On an app |
+|---|---|---|
+| Enter | Switch to it | Open it, or switch to it if it is running |
+| Shift+Enter | Open another window of that app | Open a new window |
+| Ctrl+Enter | Bring it to this workspace | |
+| Ctrl+W | Close it | |
+
+The same actions are buttons along the bottom. Click an entry to open it, right-click to select it, and click outside the panel to close it. Settings pages open in their own window; `tivi network`, `bluetooth`, `display`, `audio`, `update`, and `power` open them directly. The [PC mode study](design/pc.html) shows where this is going; Tivi uses direction A.
 
 A mode is a set of defaults. Override any of them in `~/.config/tivi/config.toml`, then restart Tivi:
 
@@ -62,7 +71,7 @@ notifications = true
 | Flag | `htpc` | `pc` | Effect |
 |---|---|---|---|
 | `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
-| `summoned` | false | true | Home closes after opening an app, or when you press Escape |
+| `summoned` | false | true | `tivi open` shows the launcher panel instead of Home, and it closes after use |
 | `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
 | `notifications` | true | false | The overlay shows app notifications |
 | `volume_display` | true | false | The overlay shows volume changes |

@@ -14,20 +14,20 @@ use crate::settings::{Page as SettingsPage, Row as SettingsRow};
 use crate::tray::{Graphic, Icon};
 
 #[path = "app_art.rs"]
-mod app_art;
+pub(crate) mod app_art;
 
 const BACKGROUND: Color = Color::BLACK;
 const PLATE: Color = Color::from_rgb8(17, 17, 20);
 const HOVER_SURFACE: Color = Color::from_rgb8(23, 24, 27);
-const HAIRLINE: Color = Color::from_rgb8(28, 29, 32);
-const TEXT: Color = Color::from_rgb8(196, 199, 205);
-const FOCUS_TEXT: Color = Color::from_rgb8(241, 243, 247);
-const MUTED: Color = Color::from_rgb8(149, 153, 162);
-const INACTIVE: Color = Color::from_rgb8(121, 125, 133);
+pub(crate) const HAIRLINE: Color = Color::from_rgb8(28, 29, 32);
+pub(crate) const TEXT: Color = Color::from_rgb8(196, 199, 205);
+pub(crate) const FOCUS_TEXT: Color = Color::from_rgb8(241, 243, 247);
+pub(crate) const MUTED: Color = Color::from_rgb8(149, 153, 162);
+pub(crate) const INACTIVE: Color = Color::from_rgb8(121, 125, 133);
 /// Warm marks where the person is, cool what the system reports.
 const YOU: Color = Color::from_rgb8(250, 245, 235);
-const SYSTEM: Color = Color::from_rgb8(179, 199, 230);
-const FAILED: Color = Color::from_rgb8(255, 122, 105);
+pub(crate) const SYSTEM: Color = Color::from_rgb8(179, 199, 230);
+pub(crate) const FAILED: Color = Color::from_rgb8(255, 122, 105);
 
 /// Room for the split layout: a list beside large dot artwork or a detail pane.
 const SPLIT: iced::Size = iced::Size::new(860.0, 600.0);
@@ -43,6 +43,7 @@ const PAGER_GAP: u32 = 6;
 const APP_ERROR_HEIGHT: u32 = 22;
 const COUNTDOWN_HEIGHT: u32 = 112;
 const SETTINGS_ICON: &[u8] = include_bytes!("icons/settings.svg");
+pub(crate) const SEARCH_ICON: &[u8] = include_bytes!("icons/search.svg");
 const POWER_ICON: &[u8] = include_bytes!("icons/power.svg");
 const BACK_ICON: &[u8] = include_bytes!("icons/back.svg");
 const CHEVRON_ICON: &[u8] = include_bytes!("icons/chevron.svg");
@@ -1431,7 +1432,7 @@ fn app_row<'a>(
         .into()
 }
 
-fn app_icon(graphic: Graphic, size: u32) -> Element<'static, Message> {
+pub(crate) fn app_icon<M: 'static>(graphic: Graphic, size: u32) -> Element<'static, M> {
     match graphic {
         Graphic::Svg(handle) => svg(handle).width(size).height(size).into(),
         Graphic::Raster(handle) => image(handle).width(size).height(size).into(),
@@ -1624,7 +1625,11 @@ fn status_tray(icons: &[Icon], capacity: usize, cell: u32) -> Option<Element<'_,
     Some(tray.into())
 }
 
-fn symbol(icon: &'static [u8], size: u32, color: Color) -> Element<'static, Message> {
+pub(crate) fn symbol<M: 'static>(
+    icon: &'static [u8],
+    size: u32,
+    color: Color,
+) -> Element<'static, M> {
     svg(svg::Handle::from_memory(icon))
         .width(size)
         .height(size)
@@ -2674,12 +2679,12 @@ fn inert_row(content: Element<'_, Message>, height: u32, focused: bool) -> Eleme
 }
 
 /// A focused row: a warm bar and lit dots fading out behind the words.
-fn focus_row(
-    content: Element<'_, Message>,
+pub(crate) fn focus_row<'a, M: 'a>(
+    content: Element<'a, M>,
     focused: bool,
     height: u32,
     reach: u32,
-) -> Element<'_, Message> {
+) -> Element<'a, M> {
     let bar = container(Space::new().width(3).height(Fill)).style(move |_| container::Style {
         background: focused.then(|| YOU.into()),
         border: Border::default().rounded(2),
@@ -2728,7 +2733,7 @@ pub(crate) fn plated_by<'a, M: 'a>(
         .into()
 }
 
-fn picture<'a, M: 'a>(picture: Picture) -> Element<'a, M> {
+pub(crate) fn picture<'a, M: 'a>(picture: Picture) -> Element<'a, M> {
     image(picture.handle)
         .width(picture.width)
         .height(picture.height)
@@ -2754,7 +2759,7 @@ pub(crate) fn activity<'a, M: 'a>() -> Element<'a, M> {
     row(dots).spacing(3).into()
 }
 
-fn mark(color: Color) -> Element<'static, Message> {
+pub(crate) fn mark<M: 'static>(color: Color) -> Element<'static, M> {
     container(Space::new())
         .width(7)
         .height(7)
@@ -2766,7 +2771,7 @@ fn mark(color: Color) -> Element<'static, Message> {
         .into()
 }
 
-fn plate_style(radius: f32) -> container::Style {
+pub(crate) fn plate_style(radius: f32) -> container::Style {
     container::Style::default()
         .background(PLATE)
         .color(FOCUS_TEXT)
@@ -2778,11 +2783,11 @@ fn plate_style(radius: f32) -> container::Style {
         )
 }
 
-fn control_text(focused: bool) -> Color {
+pub(crate) fn control_text(focused: bool) -> Color {
     if focused { FOCUS_TEXT } else { TEXT }
 }
 
-fn control_style(focused: bool, status: button::Status) -> button::Style {
+pub(crate) fn control_style(focused: bool, status: button::Status) -> button::Style {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {
         background: (hovered && !focused).then(|| HOVER_SURFACE.into()),

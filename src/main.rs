@@ -2,6 +2,7 @@ mod apps;
 mod config;
 mod device;
 mod dots;
+mod launcher;
 mod overlay;
 mod remote;
 mod settings;
@@ -19,7 +20,7 @@ use iced::keyboard::{
 };
 use iced::{Element, Event, Subscription, Task, Theme, event, mouse, time, window};
 
-use ui::{Action, AppCommand, AppRequest, DeviceRequest, DeviceView, Input, Navigation};
+use ui::{Action, AppCommand, AppRequest, Category, DeviceRequest, DeviceView, Input, Navigation};
 
 const SELECT_HOLD: Duration = Duration::from_millis(550);
 const APP_BUSY: &str = "An app action is already in progress. Try again.";
@@ -66,6 +67,8 @@ struct Tivi {
     wifi: Option<WifiSetup>,
     wifi_visit: u64,
     window: Option<window::Id>,
+    /// Opened at one page, so leaving it closes the window.
+    page_only: bool,
     /// Part of a row that a touchpad has scrolled so far.
     scrolled: f32,
     in_front: bool,
@@ -135,17 +138,19 @@ enum Message {
 fn main() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let result = match arguments.first().map(String::as_str) {
-        None => home(),
+        None => home(None),
         Some("overlay") => overlay::run(),
         Some("setup") => setup::run(&arguments[1..]),
         // Shows the Tivi that is running, or becomes it.
+        Some("open") if config::flags().summoned => launcher::run(),
         Some("open") if remote::show_home() => Ok(()),
-        Some("open") => home(),
+        Some("open") => home(None),
+        Some(word) if page(word).is_some() => home(page(word)),
         Some("--version") => {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(_) => Err("usage: tivi [open | overlay | setup | --version]".into()),
+        Some(_) => Err("usage: tivi [open | overlay | setup | network | bluetooth | display | audio | update | power | --version]".into()),
     };
     if let Err(error) = result {
         eprintln!("tivi: {error}");
@@ -153,13 +158,26 @@ fn main() {
     }
 }
 
-fn home() -> Result<(), Box<dyn std::error::Error>> {
+/// The page that opens in its own window for this word.
+fn page(word: &str) -> Option<Action> {
+    Some(match word {
+        "network" => Action::Open(Category::Network),
+        "bluetooth" => Action::Open(Category::Bluetooth),
+        "display" => Action::Open(Category::Display),
+        "audio" => Action::Open(Category::Audio),
+        "update" => Action::Open(Category::Update),
+        "power" => Action::Power,
+        _ => return None,
+    })
+}
+
+fn home(page: Option<Action>) -> Result<(), Box<dyn std::error::Error>> {
     let mut settings = window::Settings {
         decorations: false,
         ..Default::default()
     };
     settings.platform_specific.application_id = "tivi".into();
-    iced::application(Tivi::new, Tivi::update, Tivi::view)
+    iced::application(move || Tivi::open_at(page), Tivi::update, Tivi::view)
         .window(settings)
         .title("tivi")
         .theme(Theme::Dark)
@@ -170,6 +188,20 @@ fn home() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 impl Tivi {
+    fn open_at(page: Option<Action>) -> (Self, Task<Message>) {
+        let mut tivi = Self::new();
+        let Some(page) = page else {
+            return (tivi, Task::none());
+        };
+        let settings = match page {
+            Action::Open(_) => tivi.update(Message::Clicked(Action::Settings)),
+            _ => Task::none(),
+        };
+        let opened = tivi.update(Message::Clicked(page));
+        tivi.page_only = true;
+        (tivi, Task::batch([settings, opened]))
+    }
+
     fn new() -> Self {
         Self {
             clock: local_time(),
@@ -208,6 +240,7 @@ impl Tivi {
             wifi: None,
             wifi_visit: 0,
             window: None,
+            page_only: false,
             scrolled: 0.0,
             in_front: true,
             began: Instant::now(),
@@ -564,6 +597,9 @@ impl Tivi {
     }
 
     fn after_navigation(&mut self, previous: (bool, bool)) -> Task<Message> {
+        if self.page_only && self.navigation.at_rest() {
+            return self.dismiss();
+        }
         let settings = if let Some(id) = self.navigation.take_settings_request() {
             self.settings_action(id)
         } else if self.settings_page != self.navigation.settings_page() {

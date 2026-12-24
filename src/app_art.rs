@@ -17,9 +17,9 @@ const MAX_BYTES: u64 = 512 * 1024;
 const CACHE_LIMIT: usize = 64;
 
 #[derive(Clone)]
-pub(super) struct Art {
-    pub(super) graphic: Graphic,
-    pub(super) grid: Option<Rc<Grid>>,
+pub(crate) struct Art {
+    pub(crate) graphic: Graphic,
+    pub(crate) grid: Option<Rc<Grid>>,
 }
 
 impl Default for Art {
@@ -35,7 +35,7 @@ thread_local! {
     static CACHE: RefCell<VecDeque<(String, Art)>> = const { RefCell::new(VecDeque::new()) };
 }
 
-pub(super) fn get(icon: Option<&str>) -> Art {
+pub(crate) fn get(icon: Option<&str>) -> Art {
     let Some(icon) = icon.filter(|icon| {
         !icon.is_empty() && icon.len() <= 4096 && !icon.chars().any(char::is_control)
     }) else {
