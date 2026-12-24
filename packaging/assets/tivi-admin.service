@@ -1,0 +1,8 @@
+[Unit]
+Description=Tivi administrator prompts
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/tivi admin
+Restart=on-failure
+RestartSec=5

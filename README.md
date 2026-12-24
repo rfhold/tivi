@@ -71,6 +71,20 @@ Mod+Space opens the launcher, and pressing it again closes it. `tivi open` does 
 
 The same actions are buttons along the bottom. Click an entry to open it, right-click to select it, and click outside the panel to close it. Settings pages open in their own window; `tivi network`, `bluetooth`, `display`, `audio`, `update`, and `power` open them directly. The [PC mode study](design/pc.html) shows where this is going; Tivi uses direction A.
 
+Mod+V lists copied text: Enter copies an entry again and Ctrl+W removes it. The list holds the last 50 copies in memory until you log out, and leaves out anything a password manager marks as sensitive. It needs `wl-clipboard`.
+
+Mod+Alt+L locks the screen, and so do 10 idle minutes; the displays turn off shortly after. On battery, the computer sleeps after 20 idle minutes. It always locks before sleeping. Change the times in `~/.config/tivi/config.toml`, where 0 means never:
+
+```toml
+[idle]
+lock_after = 10
+sleep_after = 20
+```
+
+If the lock screen ever fails to open, log in over SSH, find the session on `seat0` with `loginctl list-sessions`, and run `loginctl unlock-session` with its number.
+
+Mod+Shift+Q opens the power page and Mod+Shift+S opens settings. The launcher also finds Lock, Sleep, and Log Out. When an app wants administrator rights, Tivi asks for your password. The volume, microphone, brightness, and media keys work on the lock screen too.
+
 A mode is a set of defaults. Override any of them in `~/.config/tivi/config.toml`, then restart Tivi:
 
 ```toml
@@ -89,6 +103,9 @@ volume_display = false
 | `bar` | false | true | Tivi shows its bar and panels |
 | `notifications` | true | true | The overlay shows app notifications |
 | `volume_display` | true | true | The overlay shows volume changes |
+| `idle_lock` | false | true | Tivi locks the screen when idle and before sleep |
+| `admin_prompts` | false | true | Tivi asks for the password when an app wants administrator rights |
+| `clipboard_history` | false | true | Tivi remembers copied text until logout |
 
 Another desktop shell must give up its own bar, notifications, volume display, and wallpaper first. For Noctalia:
 

@@ -32,6 +32,10 @@ pub(crate) struct Flags {
     pub(crate) volume_display: bool,
     /// The screen locks when idle and before sleep.
     pub(crate) idle_lock: bool,
+    /// Tivi asks for the password when an app wants administrator rights.
+    pub(crate) admin_prompts: bool,
+    /// Copied text can be found again until logout.
+    pub(crate) clipboard_history: bool,
 }
 
 /// Minutes without input; 0 is never.
@@ -64,6 +68,8 @@ impl Mode {
                 notifications: true,
                 volume_display: true,
                 idle_lock: false,
+                admin_prompts: false,
+                clipboard_history: false,
             },
             Self::Pc => Flags {
                 fullscreen_home: false,
@@ -74,6 +80,8 @@ impl Mode {
                 notifications: true,
                 volume_display: true,
                 idle_lock: true,
+                admin_prompts: true,
+                clipboard_history: true,
             },
         }
     }
@@ -101,6 +109,8 @@ struct Overrides {
     notifications: Option<bool>,
     volume_display: Option<bool>,
     idle_lock: Option<bool>,
+    admin_prompts: Option<bool>,
+    clipboard_history: Option<bool>,
 }
 
 fn parse(contents: &str) -> Result<(Flags, Idle), toml::de::Error> {
@@ -115,6 +125,8 @@ fn parse(contents: &str) -> Result<(Flags, Idle), toml::de::Error> {
         notifications: flags.notifications.unwrap_or(preset.notifications),
         volume_display: flags.volume_display.unwrap_or(preset.volume_display),
         idle_lock: flags.idle_lock.unwrap_or(preset.idle_lock),
+        admin_prompts: flags.admin_prompts.unwrap_or(preset.admin_prompts),
+        clipboard_history: flags.clipboard_history.unwrap_or(preset.clipboard_history),
     };
     Ok((flags, idle))
 }

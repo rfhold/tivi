@@ -1,0 +1,8 @@
+[Unit]
+Description=Tivi clipboard history
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/tivi clipboard-watch
+Restart=on-failure
+RestartSec=5

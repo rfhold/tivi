@@ -18,7 +18,7 @@ use zbus::fdo::RequestNameFlags;
 use crate::apps::{self, OpenWindow, Place, Registered};
 use crate::glide::glide;
 use crate::ui::app_art;
-use crate::{dots, ui};
+use crate::{clips, device, dots, session, ui};
 
 const NAME: &str = "io.github.rfhold.Tivi.Launcher";
 const PATH: &str = "/io/github/rfhold/Tivi/Launcher";
@@ -28,17 +28,24 @@ const LIST_WIDTH: u32 = 500;
 const LIST_HEIGHT: u32 = 408;
 const ROW: u32 = 44;
 const CAPTION: u32 = 34;
+const LOCK: &str = "lock";
+const SLEEP: &str = "sleep";
+const LOG_OUT: &str = "log-out";
 const PAGE: i32 = 6;
 const SCROLL_ROW: f32 = 40.0;
 
-/// Pages that open in a window of their own, with the word `tivi` takes.
-const PAGES: [(&str, &str, &str); 6] = [
+/// Pages that open in a window of their own, with the word `tivi` takes, and
+/// what else can be done from here.
+const PAGES: [(&str, &str, &str); 9] = [
     ("Wi-Fi / Network", "Settings", "network"),
     ("Bluetooth", "Settings", "bluetooth"),
     ("Display", "Settings", "display"),
     ("Audio", "Settings", "audio"),
     ("Update", "Settings", "update"),
     ("Power", "Sleep, restart, shut down", "power"),
+    ("Lock", "Session", LOCK),
+    ("Sleep", "Session", SLEEP),
+    ("Log Out", "Session", LOG_OUT),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +53,7 @@ enum Entry {
     Window(usize),
     App(usize),
     Page(usize),
+    Clip(usize),
 }
 
 impl Entry {
@@ -53,7 +61,8 @@ impl Entry {
         match self {
             Self::Window(_) => "Open windows",
             Self::App(_) => "Apps",
-            Self::Page(_) => "Settings",
+            Self::Page(_) => "Settings and session",
+            Self::Clip(_) => "Copied text",
         }
     }
 }
@@ -84,6 +93,8 @@ struct Launcher {
     query: String,
     apps: Vec<Registered>,
     windows: Vec<OpenWindow>,
+    /// Lists copied text and nothing else.
+    clips: Option<Vec<String>>,
     found: Vec<Entry>,
     selected: usize,
     scrolled: f32,
@@ -91,7 +102,8 @@ struct Launcher {
     error: Option<String>,
 }
 
-pub(crate) fn run() -> Result<(), Box<dyn Error>> {
+/// Searches apps and windows, or copied text.
+pub(crate) fn run(clipboard: bool) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -106,10 +118,16 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     };
     // A panel under this would keep the keyboard.
     let _ = runtime.block_on(crate::bar::ask(""));
-    let (apps, windows) = runtime.block_on(async { tokio::join!(apps::installed(), apps::open()) });
+    let (apps, windows) = if clipboard {
+        (Vec::new(), Ok(Vec::new()))
+    } else {
+        runtime.block_on(async { tokio::join!(apps::installed(), apps::open()) })
+    };
+    let clips = clipboard.then(clips::all);
     std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
     let start = move || {
         let mut launcher = Launcher::new(apps.clone());
+        launcher.clips = clips.clone();
         launcher.show_windows(windows.clone());
         (launcher, operation::focus(SEARCH))
     };
@@ -212,6 +230,7 @@ impl Launcher {
             query: String::new(),
             apps,
             windows: Vec::new(),
+            clips: None,
             found: Vec::new(),
             selected: 0,
             scrolled: 0.0,
@@ -234,7 +253,10 @@ impl Launcher {
     }
 
     fn search(&mut self) {
-        self.found = find(&self.query, &self.windows, &self.apps);
+        self.found = match &self.clips {
+            Some(clips) => find_clips(&self.query, clips),
+            None => find(&self.query, &self.windows, &self.apps),
+        };
         self.select(self.selected);
     }
 
@@ -311,6 +333,45 @@ impl Launcher {
                 let id = self.window_of(index).map(|window| window.id);
                 Task::perform(apps::focus_window(id.unwrap_or_default()), Message::Done)
             }
+            (Entry::Clip(index), act) => {
+                let clips = self.clips.as_mut();
+                let Some(clips) = clips.filter(|clips| index < clips.len()) else {
+                    return Task::none();
+                };
+                if act != Act::Close {
+                    return Task::done(Message::Done(clips::copy(&clips[index])));
+                }
+                self.busy = false;
+                match clips::remove(&clips[index]) {
+                    Ok(()) => drop(clips.remove(index)),
+                    Err(error) => {
+                        eprintln!("tivi launcher: {error}");
+                        self.error = Some("Couldn’t remove it.".into());
+                    }
+                }
+                self.search();
+                Task::none()
+            }
+            (Entry::Page(index), _) if PAGES[index].2 == LOCK => {
+                Task::perform(session::lock(), Message::Done)
+            }
+            (Entry::Page(index), _) if PAGES[index].2 == SLEEP => Task::perform(
+                async {
+                    device::power_action(device::PowerAction::Sleep)
+                        .await
+                        .map_err(|error| error.to_string())
+                },
+                Message::Done,
+            ),
+            // Niri asks first.
+            (Entry::Page(index), _) if PAGES[index].2 == LOG_OUT => {
+                let started = std::process::Command::new("niri")
+                    .args(["msg", "action", "quit"])
+                    .spawn();
+                Task::done(Message::Done(
+                    started.map(drop).map_err(|error| error.to_string()),
+                ))
+            }
             (Entry::Page(index), _) => {
                 let started = std::env::current_exe()
                     .and_then(|tivi| std::process::Command::new(tivi).arg(PAGES[index].2).spawn());
@@ -334,6 +395,7 @@ impl Launcher {
             }
             Some(Entry::App(_)) => matches!(act, Act::Open | Act::NewWindow),
             Some(Entry::Page(_)) => act == Act::Open,
+            Some(Entry::Clip(_)) => matches!(act, Act::Open | Act::Close),
         }
     }
 
@@ -341,7 +403,7 @@ impl Launcher {
         match entry {
             Entry::App(index) => self.apps.get(index),
             Entry::Window(index) => app_for(&self.windows[index], &self.apps),
-            Entry::Page(_) => None,
+            Entry::Page(_) | Entry::Clip(_) => None,
         }
     }
 
@@ -357,19 +419,26 @@ impl Launcher {
     fn view(&self) -> Element<'_, Message> {
         let search = row![
             ui::symbol(ui::SEARCH_ICON, 22, ui::MUTED),
-            text_input("Search windows, apps and settings", &self.query)
-                .id(SEARCH)
-                .on_input(Message::Search)
-                .size(21)
-                .padding(0)
-                .style(|_, _| text_input::Style {
-                    background: Color::TRANSPARENT.into(),
-                    border: Border::default(),
-                    icon: ui::MUTED,
-                    placeholder: ui::INACTIVE,
-                    value: ui::FOCUS_TEXT,
-                    selection: Color::from_rgba8(179, 199, 230, 0.35),
-                }),
+            text_input(
+                if self.clips.is_some() {
+                    "Search copied text"
+                } else {
+                    "Search windows, apps and settings"
+                },
+                &self.query,
+            )
+            .id(SEARCH)
+            .on_input(Message::Search)
+            .size(21)
+            .padding(0)
+            .style(|_, _| text_input::Style {
+                background: Color::TRANSPARENT.into(),
+                border: Border::default(),
+                icon: ui::MUTED,
+                placeholder: ui::INACTIVE,
+                value: ui::FOCUS_TEXT,
+                selection: Color::from_rgba8(179, 199, 230, 0.35),
+            }),
         ]
         .spacing(13)
         .align_y(iced::Alignment::Center);
@@ -387,10 +456,24 @@ impl Launcher {
             };
             Some(ui::picture(dots::icon(key, &grid, 250, tint)))
         });
+        let side: Element<_> = match (&self.clips, self.found.get(self.selected)) {
+            (Some(clips), Some(&Entry::Clip(index))) => container(
+                text(ui::shorten(&clips[index], 1200))
+                    .size(14)
+                    .color(ui::TEXT)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            )
+            .padding([16, 18])
+            .width(Fill)
+            .height(Fill)
+            .clip(true)
+            .into(),
+            _ => container(column![].extend(art)).center(Fill).into(),
+        };
         let body = row![
             container(self.list()).width(LIST_WIDTH).height(LIST_HEIGHT),
             line().width(1).height(LIST_HEIGHT),
-            container(column![].extend(art)).center(Fill),
+            side,
         ]
         .height(LIST_HEIGHT);
         let panel = container(column![
@@ -413,9 +496,13 @@ impl Launcher {
     fn list(&self) -> Element<'_, Message> {
         if self.found.is_empty() {
             return container(
-                text(format!("Nothing matches “{}”.", self.query.trim()))
-                    .size(16)
-                    .color(ui::MUTED),
+                text(if self.query.trim().is_empty() {
+                    "Nothing copied yet.".to_owned()
+                } else {
+                    format!("Nothing matches “{}”.", self.query.trim())
+                })
+                .size(16)
+                .color(ui::MUTED),
             )
             .padding(18)
             .into();
@@ -447,12 +534,19 @@ impl Launcher {
         let selected = index == self.selected;
         let icon = match entry {
             Entry::Page(page) => ui::symbol(page_icon(page), 20, ui::MUTED),
+            Entry::Clip(_) => ui::symbol(include_bytes!("icons/clip.svg"), 20, ui::MUTED),
             _ => {
                 let icon = self.app_of(entry).and_then(|app| app.icon.as_deref());
                 ui::app_icon(app_art::get(icon).graphic, 22)
             }
         };
+        let line;
         let (label, note, open) = match entry {
+            Entry::Clip(clip) => {
+                let clips = self.clips.as_deref().unwrap_or_default();
+                line = first_line(&clips[clip]);
+                (line.as_str(), String::new(), false)
+            }
             Entry::Window(window) => {
                 let window = &self.windows[window];
                 let app = self.app_of(entry).map_or(&*window.app_id, |app| &app.name);
@@ -472,7 +566,7 @@ impl Launcher {
         };
         let label = row![
             icon,
-            text(ui::shorten(label, 34))
+            text(ui::shorten(label, if note.is_empty() { 52 } else { 34 }))
                 .size(16)
                 .color(ui::control_text(selected))
                 .wrapping(text::Wrapping::None)
@@ -513,13 +607,20 @@ impl Launcher {
         let open = match self.found.get(self.selected) {
             Some(Entry::Window(_)) => "Switch to it",
             Some(&Entry::App(app)) if self.window_of(app).is_some() => "Switch to it",
+            Some(Entry::Clip(_)) => "Copy it",
+            Some(&Entry::Page(page)) if [LOCK, SLEEP, LOG_OUT].contains(&PAGES[page].2) => "Do it",
             _ => "Open",
+        };
+        let close = if self.clips.is_some() {
+            "Remove it"
+        } else {
+            "Close it"
         };
         let hints = [
             (Act::Open, "Enter", open),
             (Act::NewWindow, "Shift Enter", "New window"),
             (Act::BringHere, "Ctrl Enter", "Bring here"),
-            (Act::Close, "Ctrl W", "Close it"),
+            (Act::Close, "Ctrl W", close),
         ]
         .into_iter()
         .filter(|(act, ..)| self.offers(*act))
@@ -559,6 +660,9 @@ fn page_icon(page: usize) -> &'static [u8] {
         "display" => include_bytes!("icons/display.svg"),
         "audio" => include_bytes!("icons/audio.svg"),
         "update" => include_bytes!("icons/update.svg"),
+        LOCK => include_bytes!("icons/lock.svg"),
+        SLEEP => include_bytes!("icons/sleep.svg"),
+        LOG_OUT => include_bytes!("icons/log-out.svg"),
         _ => include_bytes!("icons/power.svg"),
     }
 }
@@ -566,6 +670,21 @@ fn page_icon(page: usize) -> &'static [u8] {
 fn app_for<'a>(window: &OpenWindow, apps: &'a [Registered]) -> Option<&'a Registered> {
     apps.iter()
         .find(|app| app.id.eq_ignore_ascii_case(&window.app_id))
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.lines().find(|line| !line.trim().is_empty());
+    line.unwrap_or_default().trim().replace('\t', " ")
+}
+
+/// Newest first, whatever matches best, since copies are looked for by age.
+fn find_clips(query: &str, clips: &[String]) -> Vec<Entry> {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    (0..clips.len())
+        .filter(|index| rank(&words, &[&clips[*index]]).is_some())
+        .map(Entry::Clip)
+        .collect()
 }
 
 /// What matches, best first within each section. No query lists windows and apps.
@@ -674,6 +793,16 @@ mod tests {
         assert_eq!(find("files te", &[], &apps), [Entry::App(1)]);
         assert_eq!(find("wi-fi", &[], &apps), [Entry::Page(0)]);
         assert!(find("nothing", &[], &apps).is_empty());
+    }
+
+    #[test]
+    fn copied_text_keeps_its_order() {
+        let clips = ["an apple", "\n  pear\tpie", "apple"].map(str::to_owned);
+        assert_eq!(
+            find_clips("apple", &clips),
+            [Entry::Clip(0), Entry::Clip(2)]
+        );
+        assert_eq!(first_line(&clips[1]), "pear pie");
     }
 
     #[test]

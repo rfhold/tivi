@@ -1,5 +1,7 @@
+mod admin;
 mod apps;
 mod bar;
+mod clips;
 mod config;
 mod device;
 mod dots;
@@ -154,11 +156,13 @@ fn main() {
         None => home(None),
         Some("overlay") => overlay::run(),
         // Their services start either way; the flags decide.
-        Some(part @ ("bar" | "desktop" | "idle"))
+        Some(part @ ("bar" | "desktop" | "idle" | "admin" | "clipboard-watch"))
             if !match part {
                 "bar" => config::flags().bar,
                 "desktop" => config::flags().desktop,
-                _ => config::flags().idle_lock,
+                "idle" => config::flags().idle_lock,
+                "admin" => config::flags().admin_prompts,
+                _ => config::flags().clipboard_history,
             } =>
         {
             println!("tivi: the {part} flag is off");
@@ -168,10 +172,15 @@ fn main() {
         Some("desktop") => desktop(),
         Some("idle") => session::run(),
         Some("lock") => lock::run(),
+        Some("admin") => admin::run(),
+        Some("admin-prompt") => admin::prompt(),
+        Some("clipboard-watch") => clips::watch(),
+        Some("clipboard-keep") => clips::keep(),
+        Some("clipboard") => launcher::run(true),
         Some(panel @ ("controls" | "notifications")) => bar::show(panel),
         Some("setup") => setup::run(&arguments[1..]),
         // Shows the Tivi that is running, or becomes it.
-        Some("open") if config::flags().summoned => launcher::run(),
+        Some("open") if config::flags().summoned => launcher::run(false),
         Some("open") if remote::show_home() => Ok(()),
         Some("open") => home(None),
         Some(word) if page(word).is_some() => home(page(word)),
@@ -185,7 +194,7 @@ fn main() {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(_) => Err("usage: tivi [open | controls | notifications | lock | idle | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
+        Some(_) => Err("usage: tivi [open | clipboard | controls | notifications | admin | lock | idle | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
     };
     if let Err(error) = result {
         eprintln!("tivi: {error}");
