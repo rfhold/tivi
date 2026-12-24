@@ -166,9 +166,19 @@ pub(crate) enum Input {
     Down,
     Activate,
     Back,
+    /// Moves this many rows, stopping at the ends.
+    Scroll(i32),
+    /// The next or previous group of controls, as Tab does.
+    NextGroup,
+    PreviousGroup,
+    /// Opens the menu that holding Select opens.
+    Menu,
     AppPage(usize),
     AppMenuCommand(AppCommand),
-    SettingsWindow { visit: u64, index: usize },
+    SettingsWindow {
+        visit: u64,
+        index: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -696,6 +706,25 @@ impl Navigation {
         if self.page == Page::Home {
             return self.home_input(input, apps);
         }
+        match input {
+            Input::Scroll(rows) => {
+                let step = if rows < 0 { Input::Up } else { Input::Down };
+                // No page has more rows than this, and the ends hold.
+                for _ in 0..rows.unsigned_abs().min(64) {
+                    self.input(step, apps);
+                }
+                return None;
+            }
+            // Not Left, which turns the volume down on its row.
+            Input::NextGroup | Input::PreviousGroup if self.back_focused => {
+                return self.input(Input::Right, apps);
+            }
+            Input::NextGroup | Input::PreviousGroup => {
+                self.back_focused = true;
+                return None;
+            }
+            _ => {}
+        }
         if self.settings_page().is_some() {
             self.settings_input(input);
             return None;
@@ -747,6 +776,28 @@ impl Navigation {
                 self.activate(self.focused());
             }
             Input::AppPage(index) => self.focus_app_at(index, apps),
+            Input::Scroll(rows) => {
+                let last = apps.registered.len().saturating_sub(1);
+                let index = self.app_index().saturating_add_signed(rows as isize);
+                self.focus_app_at(index.min(last), apps);
+            }
+            Input::NextGroup | Input::PreviousGroup => {
+                // Settings, Power, then the apps, and round again.
+                let stop = if self.apps_focused { 2 } else { self.focus };
+                let step = if matches!(input, Input::NextGroup) {
+                    1
+                } else {
+                    2
+                };
+                match (stop + step) % 3 {
+                    2 if !apps.registered.is_empty() => self.focus_app_at(self.app_index(), apps),
+                    tool => {
+                        self.apps_focused = false;
+                        self.focus = tool % 2;
+                    }
+                }
+            }
+            Input::Menu => self.hold_select(apps),
             Input::AppMenuCommand(_) | Input::SettingsWindow { .. } => {}
         }
         None
@@ -760,6 +811,14 @@ impl Navigation {
     ) -> Option<AppRequest> {
         if matches!(input, Input::Back) || (self.back_focused && matches!(input, Input::Activate)) {
             self.back();
+            return None;
+        }
+        if let Input::Scroll(rows) = input {
+            let step = if rows < 0 { Input::Up } else { Input::Down };
+            return self.app_menu_input(step, focused, apps);
+        }
+        if matches!(input, Input::NextGroup | Input::PreviousGroup) {
+            self.back_focused = !self.back_focused;
             return None;
         }
         let id = &self.app_focus.as_ref()?.id;
@@ -813,13 +872,18 @@ impl Navigation {
             .map(|focus| focus.id.as_str())
     }
 
+    /// Whether Home is showing with nothing open over it.
+    pub(crate) fn at_rest(&self) -> bool {
+        self.page == Page::Home && self.app_menu.is_none()
+    }
+
     pub(crate) fn hold_select(&mut self, apps: &Apps) {
         if let Some(id) = self.hold_target().map(str::to_owned) {
             self.show_app_menu(id, apps);
         }
     }
 
-    fn show_app_menu(&mut self, id: String, apps: &Apps) {
+    pub(crate) fn show_app_menu(&mut self, id: String, apps: &Apps) {
         if self.focus_app(&id, apps) {
             self.app_menu = Some(AppCommand::Open);
             self.back_focused = false;
@@ -1362,7 +1426,9 @@ fn app_row<'a>(
     } else {
         Message::AppSelected(app.id.clone())
     };
-    menu_control(message, focused, content.into(), height)
+    mouse_area(menu_control(message, focused, content.into(), height))
+        .on_right_press(Message::AppMenu(app.id.clone()))
+        .into()
 }
 
 fn app_icon(graphic: Graphic, size: u32) -> Element<'static, Message> {
@@ -3525,6 +3591,40 @@ mod tests {
         nav.show_app_menu("one".into(), &apps);
         assert_eq!(nav.app_menu, None);
         assert_eq!(nav.hold_target(), None);
+    }
+
+    #[test]
+    fn wheel_and_page_keys_stop_at_the_ends() {
+        let apps = registered_apps(&["one", "two", "three"]);
+        let mut nav = Navigation::default();
+        nav.input(Input::Scroll(1), &apps);
+        assert_eq!(nav.hold_target(), Some("two"));
+        nav.input(Input::Scroll(i32::MAX), &apps);
+        assert_eq!(nav.hold_target(), Some("three"));
+        nav.input(Input::Scroll(i32::MIN), &apps);
+        assert_eq!(nav.hold_target(), Some("one"));
+        nav.input(Input::Menu, &apps);
+        assert_eq!(nav.app_menu, Some(AppCommand::Open));
+    }
+
+    #[test]
+    fn tab_goes_round_home_and_between_back_and_the_page() {
+        let apps = registered_apps(&["one"]);
+        let mut nav = Navigation::default();
+        nav.input(Input::NextGroup, &apps);
+        assert_eq!(nav.focused(), Action::Power);
+        nav.input(Input::NextGroup, &apps);
+        assert_eq!(nav.hold_target(), Some("one"));
+        nav.input(Input::NextGroup, &apps);
+        assert_eq!((nav.apps_focused, nav.focused()), (false, Action::Settings));
+        nav.input(Input::PreviousGroup, &apps);
+        assert_eq!(nav.hold_target(), Some("one"));
+        nav.activate(Action::Settings);
+        let back = nav.back_focused;
+        nav.input(Input::NextGroup, &apps);
+        assert_ne!(nav.back_focused, back);
+        nav.input(Input::NextGroup, &apps);
+        assert_eq!(nav.back_focused, back);
     }
 
     #[test]

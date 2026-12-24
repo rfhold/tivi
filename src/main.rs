@@ -15,15 +15,18 @@ use std::time::{Duration, Instant};
 use chrono::{Local, NaiveTime};
 use iced::keyboard::{
     self, Key,
-    key::{Named, NativeCode, Physical},
+    key::{Code, Named, NativeCode, Physical},
 };
-use iced::{Element, Event, Subscription, Task, Theme, event, time, window};
+use iced::{Element, Event, Subscription, Task, Theme, event, mouse, time, window};
 
 use ui::{Action, AppCommand, AppRequest, DeviceRequest, DeviceView, Input, Navigation};
 
 const SELECT_HOLD: Duration = Duration::from_millis(550);
 const APP_BUSY: &str = "An app action is already in progress. Try again.";
 const SHIMMER_FRAME: Duration = Duration::from_millis(60);
+const PAGE_ROWS: i32 = 5;
+/// How far a touchpad scrolls to move one row.
+const SCROLL_ROW: f32 = 40.0;
 const DISPLAY_CONFIRM: Duration = Duration::from_secs(15);
 
 struct Tivi {
@@ -62,6 +65,9 @@ struct Tivi {
     close_requested: Option<window::Id>,
     wifi: Option<WifiSetup>,
     wifi_visit: u64,
+    window: Option<window::Id>,
+    /// Part of a row that a touchpad has scrolled so far.
+    scrolled: f32,
     in_front: bool,
     began: Instant,
 }
@@ -96,6 +102,9 @@ enum Message {
     Home,
     HomeFocused(Result<(), String>),
     Remote(Input),
+    Escape,
+    Scrolled(f32),
+    AppMenu(String),
     SelectDown(SelectKey),
     SelectUp(SelectKey),
     SelectElapsed(u64),
@@ -198,6 +207,8 @@ impl Tivi {
             close_requested: None,
             wifi: None,
             wifi_visit: 0,
+            window: None,
+            scrolled: 0.0,
             in_front: true,
             began: Instant::now(),
         }
@@ -208,6 +219,9 @@ impl Tivi {
             && matches!(
                 message,
                 Message::Remote(_)
+                    | Message::Escape
+                    | Message::Scrolled(_)
+                    | Message::AppMenu(_)
                     | Message::SelectDown(_)
                     | Message::SelectUp(_)
                     | Message::SelectElapsed(_)
@@ -220,6 +234,7 @@ impl Tivi {
         }
         match message {
             Message::Opened(id) => {
+                self.window = Some(id);
                 if config::flags().fullscreen_home {
                     return window::set_mode(id, window::Mode::Fullscreen);
                 }
@@ -262,6 +277,24 @@ impl Tivi {
                 self.select_hold = None;
                 return self.navigate(input);
             }
+            Message::Escape => {
+                if config::flags().summoned && self.navigation.at_rest() {
+                    return self.dismiss();
+                }
+                return self.update(Message::Remote(Input::Back));
+            }
+            Message::Scrolled(rows) => {
+                self.scrolled += rows;
+                let whole = self.scrolled.trunc();
+                self.scrolled -= whole;
+                if whole != 0.0 {
+                    return self.update(Message::Remote(Input::Scroll(whole as i32)));
+                }
+            }
+            Message::AppMenu(id) => {
+                self.select_hold = None;
+                self.navigation.show_app_menu(id, &self.apps);
+            }
             Message::SelectDown(key) => return self.select_down(key),
             Message::SelectUp(key) => return self.select_up(key),
             Message::SelectElapsed(nonce) => self.select_elapsed(nonce),
@@ -293,6 +326,9 @@ impl Tivi {
             Message::AppActionFinished(request, result) => {
                 self.pending_action = false;
                 match result {
+                    Ok(_) if config::flags().summoned && request.command == AppCommand::Open => {
+                        return self.dismiss();
+                    }
                     Ok(started) => {
                         if started || request.command != AppCommand::Open {
                             self.launch_grace.retain(|(id, _)| *id != request.id);
@@ -456,6 +492,12 @@ impl Tivi {
         } else {
             self.after_navigation(previous)
         }
+    }
+
+    /// Puts a summoned Home away, finishing anything it has under way first.
+    fn dismiss(&mut self) -> Task<Message> {
+        self.window
+            .map_or_else(Task::none, |id| self.update(Message::CloseRequested(id)))
     }
 
     fn go_home(&mut self) -> Task<Message> {
@@ -1001,12 +1043,25 @@ fn remote_event(event: Event, status: event::Status, _: window::Id) -> Option<Me
     {
         return select_key(key, *physical_key).map(Message::SelectUp);
     }
+    if status == event::Status::Ignored
+        && let Event::Mouse(event) = &event
+    {
+        return match event {
+            mouse::Event::ButtonPressed(mouse::Button::Back) => Some(Message::Remote(Input::Back)),
+            mouse::Event::WheelScrolled { delta } => Some(Message::Scrolled(match delta {
+                mouse::ScrollDelta::Lines { y, .. } => -y,
+                mouse::ScrollDelta::Pixels { y, .. } => -y / SCROLL_ROW,
+            })),
+            _ => None,
+        };
+    }
     let (
         event::Status::Ignored,
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             physical_key,
             repeat,
+            modifiers,
             ..
         }),
     ) = (status, event)
@@ -1017,16 +1072,28 @@ fn remote_event(event: Event, status: event::Status, _: window::Id) -> Option<Me
     if let Some(key) = select_key(&key, physical_key) {
         return (!repeat).then_some(Message::SelectDown(key));
     }
+    // By position: a remote's Home button is not the Home key.
+    let rows = match physical_key {
+        Physical::Code(Code::Home) => Some(i32::MIN),
+        Physical::Code(Code::End) => Some(i32::MAX),
+        Physical::Code(Code::PageUp) => Some(-PAGE_ROWS),
+        Physical::Code(Code::PageDown) => Some(PAGE_ROWS),
+        _ => None,
+    };
+    if let Some(rows) = rows.filter(|_| matches!(key, Key::Named(_))) {
+        return Some(Message::Remote(Input::Scroll(rows)));
+    }
     let input = match key.as_ref() {
+        Key::Named(Named::Escape) if !repeat => return Some(Message::Escape),
+        Key::Named(Named::Tab) if modifiers.shift() => Input::PreviousGroup,
+        Key::Named(Named::Tab) => Input::NextGroup,
+        Key::Named(Named::ContextMenu) if !repeat => Input::Menu,
+        Key::Named(Named::F10) if modifiers.shift() && !repeat => Input::Menu,
         Key::Named(Named::ArrowLeft) => Input::Left,
         Key::Named(Named::ArrowRight) => Input::Right,
         Key::Named(Named::ArrowUp) => Input::Up,
         Key::Named(Named::ArrowDown) => Input::Down,
-        Key::Named(Named::Escape | Named::Backspace | Named::BrowserBack | Named::GoBack)
-            if !repeat =>
-        {
-            Input::Back
-        }
+        Key::Named(Named::Backspace | Named::BrowserBack | Named::GoBack) if !repeat => Input::Back,
         _ => return None,
     };
 
@@ -1227,6 +1294,15 @@ mod tests {
             let physical = Physical::Unidentified(NativeCode::Xkb(172));
             assert!(remote_event(key_press(key, physical, false), ignored, window).is_none());
         }
+    }
+
+    #[test]
+    fn a_touchpad_moves_whole_rows() {
+        let mut tivi = tivi_with_focused_app();
+        for _ in 0..3 {
+            let _ = tivi.update(Message::Scrolled(0.4));
+        }
+        assert!((tivi.scrolled - 0.2).abs() < 0.001);
     }
 
     #[test]
@@ -1530,7 +1606,11 @@ mod tests {
             ));
         }
 
-        for key in [Named::Escape, Named::Backspace, Named::BrowserBack] {
+        assert!(matches!(
+            key_press(Named::Escape, false, event::Status::Ignored),
+            Some(Message::Escape)
+        ));
+        for key in [Named::Backspace, Named::BrowserBack] {
             assert!(matches!(
                 key_press(key, false, event::Status::Ignored),
                 Some(Message::Remote(Input::Back))

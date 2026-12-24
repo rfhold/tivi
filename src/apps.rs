@@ -311,6 +311,10 @@ async fn launch(app: &Registered) -> Result<(), String> {
 }
 
 async fn focus_new_window(commands: &mut impl AppCommands, app_id: &str, request: &FocusRequest) {
+    if config::flags().summoned {
+        // Nothing fullscreen is in the way, so Niri focuses the window itself.
+        return;
+    }
     // Niri can open a window beside a fullscreen launcher without focusing it.
     let _ = timeout(STARTUP_FOCUS_TIMEOUT, async {
         while request.is_current() {

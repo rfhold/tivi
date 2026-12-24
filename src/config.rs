@@ -18,6 +18,8 @@ pub(crate) enum Mode {
 pub(crate) struct Flags {
     /// Home covers the screen instead of opening as a window.
     pub(crate) fullscreen_home: bool,
+    /// Home goes away after opening an app, or on Escape.
+    pub(crate) summoned: bool,
     /// Home lists every installed app, not only those registered with Tivi.
     pub(crate) all_apps: bool,
     /// The overlay shows app notifications.
@@ -31,6 +33,7 @@ impl Mode {
         match self {
             Self::Htpc => Flags {
                 fullscreen_home: true,
+                summoned: false,
                 all_apps: false,
                 notifications: true,
                 volume_display: true,
@@ -38,6 +41,7 @@ impl Mode {
             // The desktop shell keeps the last two until Tivi replaces it.
             Self::Pc => Flags {
                 fullscreen_home: false,
+                summoned: true,
                 all_apps: true,
                 notifications: false,
                 volume_display: false,
@@ -59,6 +63,7 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct Overrides {
     fullscreen_home: Option<bool>,
+    summoned: Option<bool>,
     all_apps: Option<bool>,
     notifications: Option<bool>,
     volume_display: Option<bool>,
@@ -69,6 +74,7 @@ fn parse(contents: &str) -> Result<Flags, toml::de::Error> {
     let preset = mode.flags();
     Ok(Flags {
         fullscreen_home: flags.fullscreen_home.unwrap_or(preset.fullscreen_home),
+        summoned: flags.summoned.unwrap_or(preset.summoned),
         all_apps: flags.all_apps.unwrap_or(preset.all_apps),
         notifications: flags.notifications.unwrap_or(preset.notifications),
         volume_display: flags.volume_display.unwrap_or(preset.volume_display),
@@ -77,6 +83,9 @@ fn parse(contents: &str) -> Result<Flags, toml::de::Error> {
 
 /// Read once; changes apply when Tivi restarts.
 pub(crate) fn flags() -> Flags {
+    if cfg!(test) {
+        return Mode::default().flags();
+    }
     static FLAGS: OnceLock<Flags> = OnceLock::new();
     *FLAGS.get_or_init(|| {
         let Some(path) = config_home().map(|home| file(&home)) else {

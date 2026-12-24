@@ -22,6 +22,7 @@ Choose **Output Device** to see the current output and switch to another PipeWir
 - **Update** reports the Tivi version and checks for repository package updates with `checkupdates`. It never installs updates or changes release channels.
 
 On Home, use Up and Down to move through the apps, and Up from the first app to reach the toolbar. Use Left and Right to move along the toolbar. In menus, use Up and Down to move through the actions. Press Left to focus **Back**, which is the arrow beside the page title. Press Right to return to the last focused action. Enter and Space both work as Select. Press Escape to go back.
+With a mouse, click to select, right-click an app for its menu, and scroll to move through a list. The mouse’s Back button goes back. On a keyboard, Tab moves between groups of controls, Page Up, Page Down, Home, and End move through a list, and the Menu key or Shift+F10 opens an app’s menu.
 In detailed settings, focus **Back** to browse read-only rows with Up and Down.
 A remote works if it sends equivalent keyboard events. Tivi also accepts the Linux `KEY_OK` remote button as Select. On the MeLE, the Niri bindings make Home return to Tivi and make Volume Up, Volume Down, and Mute work while another app has focus.
 Once another window has focus, press Alt+Tab to return to Tivi. The arrow keys only control Tivi while it has focus.
@@ -61,6 +62,7 @@ notifications = true
 | Flag | `htpc` | `pc` | Effect |
 |---|---|---|---|
 | `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
+| `summoned` | false | true | Home closes after opening an app, or when you press Escape |
 | `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
 | `notifications` | true | false | The overlay shows app notifications |
 | `volume_display` | true | false | The overlay shows volume changes |
