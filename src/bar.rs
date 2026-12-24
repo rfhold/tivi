@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
-use std::ops::Range;
 use std::time::Duration;
 
 use chrono::Local;
@@ -22,6 +21,7 @@ use iced_layershell::to_layer_message;
 use tokio::sync::mpsc;
 use zbus::fdo::RequestNameFlags;
 
+use crate::glide::glide;
 use crate::status::{self, Battery, Bluetooth, Desk, Media, Network, Notices, Sound, Update};
 use crate::tray::{self, Choice};
 use crate::{apps, device, dots, ui};
@@ -35,8 +35,9 @@ const MENU_WIDTH: u32 = 300;
 const TILE: u32 = 54;
 const NOTICE: u32 = 62;
 const CHOICE: u32 = 38;
-const NOTICES_SHOWN: usize = 7;
-const CHOICES_SHOWN: usize = 14;
+/// Half a row shows that there is more.
+const NOTICES_ROOM: f32 = 7.5 * NOTICE as f32;
+const CHOICES_ROOM: f32 = 14.5 * CHOICE as f32;
 const STEP: u32 = 5;
 const SCROLL_ROW: f32 = 40.0;
 /// A new display needs a moment before anything can be placed on it.
@@ -165,7 +166,6 @@ struct Bar {
     bars: HashMap<window::Id, String>,
     open: Option<(window::Id, Panel)>,
     focus: Option<Item>,
-    first: usize,
     scrolled: f32,
     volume: Sending,
     brightness: Sending,
@@ -465,7 +465,6 @@ impl Bar {
             Update::Media(media) => self.media = media,
             Update::Notices(notices) => {
                 self.notices = notices;
-                self.scroll();
             }
         }
         Task::none()
@@ -550,7 +549,6 @@ impl Bar {
 
     /// Starts at the top of a panel or menu.
     fn enter(&mut self) {
-        self.first = 0;
         self.focus = self.items().into_iter().flatten().next();
     }
 
@@ -663,33 +661,7 @@ impl Bar {
             }
         }
         self.focus = moved(&self.items(), focus, step);
-        self.scroll();
         Task::none()
-    }
-
-    /// Keeps the focused entry of a long list in view.
-    fn scroll(&mut self) {
-        let focus = self.focused();
-        let (at, count, room) = match &self.open {
-            Some((_, Panel::Notices)) => {
-                let past = &self.notices.past;
-                let at = match focus {
-                    Some(Item::Notice(id)) => past.iter().position(|past| past.id == id),
-                    Some(Item::Quiet) => past.len().checked_sub(1),
-                    _ => None,
-                };
-                (at.unwrap_or(0), past.len(), NOTICES_SHOWN)
-            }
-            Some((_, Panel::Menu { .. })) => {
-                let at = match focus {
-                    Some(Item::Choice(at)) => at,
-                    _ => 0,
-                };
-                (at, self.choices().len(), CHOICES_SHOWN)
-            }
-            _ => return,
-        };
-        self.first = in_view(self.first, at, count, room).start;
     }
 
     fn act(&mut self, item: Item) -> Task<Message> {
@@ -1230,15 +1202,16 @@ impl Bar {
             list = list.push(container(empty).padding([14, 16]));
         }
         let now = Local::now().timestamp().max(0) as u64;
-        let shown = in_view(self.first, self.first, past.len(), NOTICES_SHOWN);
-        let below = past.len() - shown.end;
-        for past in &past[shown] {
+        for past in past {
             list = list.push(notice(past, now, focus));
         }
-        if below > 0 {
-            let more = small(format!("{below} more below"), ui::INACTIVE);
-            list = list.push(container(more).padding([6, 27]));
-        }
+        let at = match focus {
+            Some(Item::Notice(id)) => past.iter().position(|past| past.id == id),
+            Some(Item::Quiet) => past.len().checked_sub(1),
+            _ => None,
+        };
+        let top = at.unwrap_or(0) as f32 * NOTICE as f32;
+        let list = glide(list, top..top + NOTICE as f32, NOTICES_ROOM, 0);
         let state = if self.notices.quiet { "On" } else { "Off" };
         let foot = row![
             small("Do not disturb", ui::MUTED),
@@ -1263,15 +1236,19 @@ impl Bar {
         } else {
             container(word(Item::Back, "Back", focus)).padding([4, 9])
         };
-        let mut list = column![heading];
-        let shown = in_view(self.first, self.first, choices.len(), CHOICES_SHOWN);
-        let below = choices.len() - shown.end;
-        for index in shown {
-            let choice = &choices[index];
+        let mut list = column![];
+        let (mut end, mut span) = (0.0, 0.0..0.0);
+        for (index, choice) in choices.iter().enumerate() {
             let item = Item::Choice(index);
             let focused = focus == Some(item);
+            let top = end;
             if choice.divided {
                 list = list.push(line());
+                end += 1.0;
+            }
+            end += CHOICE as f32;
+            if focused {
+                span = top..end;
             }
             let color = if choice.enabled {
                 ui::control_text(focused)
@@ -1298,11 +1275,16 @@ impl Bar {
                 .style(move |_, status| ui::control_style(focused, status));
             list = list.push(ui::focus_row(control.into(), focused, CHOICE, 220));
         }
-        if below > 0 {
-            let more = small(format!("{below} more below"), ui::INACTIVE);
-            list = list.push(container(more).padding([6, 16]));
-        }
-        list.push(Space::new().height(6)).into()
+        // A submenu is another list.
+        let key = path
+            .iter()
+            .fold(1, |key: u64, at| key.wrapping_mul(1009) + *at as u64 + 1);
+        column![
+            heading,
+            glide(list, span, CHOICES_ROOM, key),
+            Space::new().height(6)
+        ]
+        .into()
     }
 }
 
@@ -1445,15 +1427,6 @@ fn ago(now: u64, at: u64) -> String {
     }
 }
 
-/// The part of a list to show: from `first`, moved as little as keeps `at` in view.
-fn in_view(first: usize, at: usize, count: usize, room: usize) -> Range<usize> {
-    let first = first
-        .min(at)
-        .max((at + 1).saturating_sub(room))
-        .min(count.saturating_sub(room));
-    first..count.min(first + room)
-}
-
 fn moved(items: &[Vec<Item>], from: Item, step: Step) -> Option<Item> {
     let (row, column) = items.iter().enumerate().find_map(|(row, items)| {
         let column = items.iter().position(|item| *item == from)?;
@@ -1586,20 +1559,6 @@ mod tests {
         assert_eq!(bar.volume.sent, Some(90));
         let _ = bar.level_set(Item::Volume, Ok(()));
         assert_eq!(bar.volume.sent, None);
-    }
-
-    #[test]
-    fn long_lists_follow_the_focus() {
-        assert_eq!(in_view(0, 0, 3, 7), 0..3);
-        assert_eq!(in_view(0, 9, 20, 7), 3..10);
-        assert_eq!(in_view(5, 2, 20, 7), 2..9);
-        assert_eq!(in_view(18, 18, 20, 7), 13..20);
-        let mut bar = open(Panel::Notices);
-        bar.notices.past = (0..20).rev().map(past).collect();
-        let _ = bar.step(Step::Last);
-        assert_eq!((bar.focused(), bar.first), (Some(Item::Quiet), 13));
-        let _ = bar.step(Step::First);
-        assert_eq!((bar.focused(), bar.first), (Some(Item::ClearAll), 0));
     }
 
     #[test]

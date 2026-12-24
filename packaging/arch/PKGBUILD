@@ -3,8 +3,9 @@ pkgver=${TIVI_VERSION:?run packaging/package.sh}
 pkgrel=${TIVI_RELEASE:?run packaging/package.sh}
 pkgdesc='Launcher, bar, home screen, and overlay for Niri'
 arch=('x86_64')
-depends=('glib2' 'glibc' 'libgcc' 'libpulse' 'libxkbcommon' 'niri' 'ttf-font' 'wayland' 'wireplumber')
-optdepends=('networkmanager: Wi-Fi and network settings'
+depends=('glib2' 'glibc' 'libgcc' 'libpulse' 'libxkbcommon' 'niri' 'ttf-font' 'vulkan-icd-loader' 'wayland' 'wireplumber')
+optdepends=('vulkan-driver: smooth drawing on the GPU'
+            'networkmanager: Wi-Fi and network settings'
             'bluez: Bluetooth settings'
             'upower: battery level'
             'power-profiles-daemon: power profiles'

@@ -10,6 +10,7 @@ use crate::Message;
 use crate::apps::{Apps, Registered};
 use crate::device::{AudioAction, AudioState, PowerAction, PowerState};
 use crate::dots::{self, Picture};
+use crate::glide::glide;
 use crate::settings::{Page as SettingsPage, Row as SettingsRow};
 use crate::tray::{Graphic, Icon};
 
@@ -41,7 +42,6 @@ const HEADER_GAP: u32 = 8;
 const TRAY_GAP: u32 = 4;
 const BREADCRUMB_HEIGHT: u32 = 20;
 const MENU_HEADING_GAP: u32 = 3;
-const PAGER_GAP: u32 = 6;
 const APP_ERROR_HEIGHT: u32 = 22;
 const COUNTDOWN_HEIGHT: u32 = 112;
 const SETTINGS_ICON: &[u8] = include_bytes!("icons/settings.svg");
@@ -53,7 +53,6 @@ const SLEEP_ICON: &[u8] = include_bytes!("icons/sleep.svg");
 const RESTART_ICON: &[u8] = include_bytes!("icons/restart.svg");
 const STATUS_ICON: &[u8] = include_bytes!("icons/status.svg");
 const APPS_ICON: &[u8] = include_bytes!("icons/apps.svg");
-const PREVIOUS_ICON: &[u8] = include_bytes!("icons/previous.svg");
 const CLOSE_ICON: &[u8] = include_bytes!("icons/close.svg");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,12 +175,7 @@ pub(crate) enum Input {
     PreviousGroup,
     /// Opens the menu that holding Select opens.
     Menu,
-    AppPage(usize),
     AppMenuCommand(AppCommand),
-    SettingsWindow {
-        visit: u64,
-        index: usize,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -544,12 +538,6 @@ impl Navigation {
                     (self.settings_anchor + 1).min(self.settings_rows.len().saturating_sub(1))
                 };
             }
-            Input::SettingsWindow { visit, index }
-                if visit == self.settings_visit && index < self.settings_rows.len() =>
-            {
-                self.settings_anchor = index;
-                self.back_focused = true;
-            }
             Input::Right | Input::Up | Input::Down if !self.settings_locked => {
                 let focus = self.settings_focus.unwrap_or(self.settings_anchor);
                 let mut options = self
@@ -621,7 +609,7 @@ impl Navigation {
                     self.activate_choice(&id);
                 }
             }
-            Input::Up | Input::Down | Input::SettingsWindow { .. } => {
+            Input::Up | Input::Down => {
                 let Some((picker, row)) = self.picker_row() else {
                     return;
                 };
@@ -633,9 +621,6 @@ impl Navigation {
                     Input::Up if !self.back_focused => focus.map(|index| index.saturating_sub(1)),
                     Input::Down if !self.back_focused => {
                         focus.map(|index| (index + 1).min(row.choices.len() - 1))
-                    }
-                    Input::SettingsWindow { visit, index } if visit == self.settings_visit => {
-                        Some(index)
                     }
                     _ => return,
                 };
@@ -798,7 +783,6 @@ impl Navigation {
                 }
                 self.activate(self.focused());
             }
-            Input::AppPage(index) => self.focus_app_at(index, apps),
             Input::Scroll(rows) => {
                 let last = apps.registered.len().saturating_sub(1);
                 let index = self.app_index().saturating_add_signed(rows as isize);
@@ -821,7 +805,7 @@ impl Navigation {
                 }
             }
             Input::Menu => self.hold_select(apps),
-            Input::AppMenuCommand(_) | Input::SettingsWindow { .. } => {}
+            Input::AppMenuCommand(_) => {}
         }
         None
     }
@@ -1356,21 +1340,21 @@ fn home_gap(compact: bool) -> u32 {
     if compact { 12 } else { 46 }
 }
 
-/// Heights of a row, the focused row and the pager.
-fn list_metrics(compact: bool) -> (u32, u32, u32) {
-    if compact { (38, 44, 28) } else { (70, 90, 32) }
+/// Heights of a row and the focused row.
+fn list_metrics(compact: bool) -> (u32, u32) {
+    if compact { (38, 44) } else { (70, 90) }
 }
 
-/// How many apps fit under the header with room left for the pager and an error.
-fn list_capacity(available_height: f32, compact: bool, apps_only: bool) -> usize {
-    let (row, focused, pager) = list_metrics(compact);
+/// The height for apps under the header, with room left for an error.
+fn list_room(available_height: f32, compact: bool, apps_only: bool) -> f32 {
     let header = if apps_only {
         0
     } else {
-        header_metrics(compact).0 + home_gap(compact)
+        // A short window can still be wide enough for the tall header.
+        header_metrics(false).0 + home_gap(compact)
     };
-    let used = header + home_gap(compact) + APP_ERROR_HEIGHT + pager + PAGER_GAP + focused;
-    1 + ((available_height as u32).saturating_sub(used) / row) as usize
+    let used = header + home_gap(compact) + APP_ERROR_HEIGHT;
+    (available_height - used as f32).max(list_metrics(compact).1 as f32)
 }
 
 fn app_list<'a>(
@@ -1380,44 +1364,17 @@ fn app_list<'a>(
     compact: bool,
     menu_open: bool,
 ) -> Element<'a, Message> {
-    let len = apps.registered.len();
-    if len == 0 {
-        return text("No apps registered.").size(17).color(MUTED).into();
+    if apps.registered.is_empty() {
+        let note = if apps.scanned {
+            "No apps registered."
+        } else {
+            ""
+        };
+        return text(note).size(17).color(MUTED).into();
     }
     let index = navigation.app_index();
-    let window = list_window(
-        list_capacity(available_height, compact, navigation.apps_only),
-        len,
-        index,
-    );
-    let (_, _, pager_height) = list_metrics(compact);
-    let pager = (window.len() < len).then(|| {
-        row![
-            Space::new().width(Fill),
-            text(format!("{}–{} of {len}", window.start + 1, window.end))
-                .size(14)
-                .color(MUTED),
-            list_arrow(
-                PREVIOUS_ICON,
-                "Previous apps",
-                window.start.checked_sub(1),
-                pager_height,
-            ),
-            list_arrow(
-                CHEVRON_ICON,
-                "Next apps",
-                (window.end < len).then_some(window.end),
-                pager_height,
-            ),
-        ]
-        .align_y(iced::Alignment::Center)
-        .height(pager_height)
-        .spacing(6)
-        .width(Fill)
-    });
     let mut rows = column![].width(Fill);
-    for entry in window {
-        let app = &apps.registered[entry];
+    for (entry, app) in apps.registered.iter().enumerate() {
         let current = entry == index;
         // Left from the menu comes back to its app, so the app shows that focus.
         let focused = navigation.apps_focused && current && (!menu_open || navigation.back_focused);
@@ -1430,18 +1387,14 @@ fn app_list<'a>(
             menu_open,
         ));
     }
-    column![]
-        .spacing(PAGER_GAP)
-        .width(Fill)
-        .extend(pager.map(Element::from))
-        .push(rows)
-        .into()
-}
-
-fn list_window(capacity: usize, len: usize, index: usize) -> Range<usize> {
-    let shown = capacity.max(1).min(len);
-    let start = index.saturating_sub(shown / 2).min(len - shown);
-    start..start + shown
+    let (row, focused) = list_metrics(compact);
+    let top = index as f32 * row as f32;
+    glide(
+        rows,
+        top..top + focused as f32,
+        list_room(available_height, compact, navigation.apps_only),
+        0,
+    )
 }
 
 fn app_row<'a>(
@@ -1452,7 +1405,7 @@ fn app_row<'a>(
     compact: bool,
     menu_open: bool,
 ) -> Element<'a, Message> {
-    let (row_height, focused_height, _) = list_metrics(compact);
+    let (row_height, focused_height) = list_metrics(compact);
     let height = if current { focused_height } else { row_height };
     let (icon_size, label_size) = match (compact, current) {
         (true, _) => (24, 18),
@@ -1571,22 +1524,6 @@ fn card_label(name: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(name)
     }
-}
-
-fn list_arrow(
-    icon: &'static [u8],
-    label: &'static str,
-    index: Option<usize>,
-    size: u32,
-) -> Element<'static, Message> {
-    let icon_color = if index.is_some() { MUTED } else { INACTIVE };
-    let control = button(container(symbol(icon, 16, icon_color)).center(Fill))
-        .width(size)
-        .height(size)
-        .padding(0)
-        .on_press_maybe(index.map(|index| Message::Remote(Input::AppPage(index))))
-        .style(|_, status| control_style(false, status));
-    hint_tooltip(control.into(), text(label).size(15).into())
 }
 
 fn header<'a>(
@@ -1987,12 +1924,13 @@ fn settings_detail<'a>(
                 } + metrics.section_gap)
             + u32::from(has_status) * (APP_ERROR_HEIGHT + metrics.section_gap),
     );
-    let window = settings_window(rows, navigation.settings_anchor, metrics, budget);
+    // A remote has no wheel, so say how it reaches rows that do nothing.
+    let hint = !device.display_preview && settings_height(rows, metrics) > budget as f32;
+    let room = budget.saturating_sub(u32::from(hint) * (HINT_HEIGHT + metrics.section_gap));
     let visit = navigation.settings_visit;
     let mut items = column![].spacing(metrics.row_gap).width(Fill);
     let mut group = None;
-    for index in window.clone() {
-        let entry = &rows[index];
+    for (index, entry) in rows.iter().enumerate() {
         if group != Some(entry.group) {
             items = items.push(group_title(entry.group, metrics));
             group = Some(entry.group);
@@ -2018,17 +1956,23 @@ fn settings_detail<'a>(
             metrics.row_height,
         ));
     }
-    body = body.push(items);
-    if window.len() < rows.len() {
-        let browse_row = (navigation.back_focused && !device.display_preview)
-            .then_some(navigation.settings_anchor);
-        body = body.push(settings_pager(
-            window,
-            rows.len(),
-            visit,
-            !device.display_preview,
-            browse_row,
-        ));
+    body = body.push(glide(
+        items,
+        settings_span(rows, navigation.settings_anchor, metrics),
+        room as f32,
+        visit,
+    ));
+    if hint {
+        body = body.push(
+            container(
+                text("Focus Back, then ↑↓ to browse")
+                    .size(13)
+                    .color(MUTED)
+                    .wrapping(text::Wrapping::None),
+            )
+            .center_y(HINT_HEIGHT)
+            .clip(true),
+        );
     }
     body.into()
 }
@@ -2053,7 +1997,7 @@ fn settings_control<'a>(
     }
 }
 
-const SETTINGS_PAGER_HEIGHT: u32 = 28;
+const HINT_HEIGHT: u32 = 28;
 
 fn display_picker<'a>(
     navigation: &Navigation,
@@ -2072,11 +2016,9 @@ fn display_picker<'a>(
         .position(|choice| Some(&choice.id) == picker.focus.as_ref())
         .or_else(|| choices.iter().position(|choice| choice.current))
         .unwrap_or(0);
-    let window = picker_window(choices.len(), anchor, budget, metrics);
     let mut items = column![].spacing(metrics.row_gap).width(Fill);
     let visit = navigation.settings_visit;
-    for index in window.clone() {
-        let choice = &choices[index];
+    for choice in choices {
         let selected = !navigation.back_focused && Some(&choice.id) == picker.focus.as_ref();
         let enabled = !navigation.settings_locked && parent.enabled;
         let content = settings_value(
@@ -2095,13 +2037,18 @@ fn display_picker<'a>(
             metrics.row_height,
         ));
     }
-    let mut body = column![header, items]
+    let row = (metrics.row_height + metrics.row_gap) as f32;
+    let top = anchor as f32 * row;
+    let items = glide(
+        items,
+        top..top + metrics.row_height as f32,
+        budget as f32,
+        visit ^ 1 << 63,
+    );
+    column![header, items]
         .spacing(metrics.section_gap)
-        .width(Fill);
-    if window.len() < choices.len() {
-        body = body.push(settings_pager(window, choices.len(), visit, false, None));
-    }
-    body.into()
+        .width(Fill)
+        .into()
 }
 
 fn picker_budget(available_height: f32, metrics: MenuMetrics, has_status: bool) -> u32 {
@@ -2114,113 +2061,27 @@ fn picker_budget(available_height: f32, metrics: MenuMetrics, has_status: bool) 
     )
 }
 
-fn picker_window(len: usize, anchor: usize, budget: u32, metrics: MenuMetrics) -> Range<usize> {
-    let capacity = |budget: u32| {
-        ((budget + metrics.row_gap) / (metrics.row_height + metrics.row_gap)) as usize
-    };
-    if len <= capacity(budget) {
-        return 0..len;
-    }
-    let shown = capacity(budget.saturating_sub(SETTINGS_PAGER_HEIGHT + metrics.section_gap)).max(1);
-    let start = anchor.min(len - 1) / shown * shown;
-    start..(start + shown).min(len)
-}
-
-fn settings_window(
-    rows: &[SettingsRow],
-    anchor: usize,
-    metrics: MenuMetrics,
-    budget: u32,
-) -> Range<usize> {
-    let full = settings_page_end(rows, 0, metrics, budget);
-    if full == rows.len() {
-        return 0..full;
-    }
-    let budget = budget.saturating_sub(SETTINGS_PAGER_HEIGHT + metrics.section_gap);
-    let anchor = anchor.min(rows.len() - 1);
-    let mut start = 0;
-    loop {
-        let end = settings_page_end(rows, start, metrics, budget).max(start + 1);
-        if end > anchor {
-            return start..end;
-        }
-        start = end;
-    }
-}
-
-fn settings_page_end(
-    rows: &[SettingsRow],
-    start: usize,
-    metrics: MenuMetrics,
-    mut budget: u32,
-) -> usize {
+/// Where a row is in the list, with its group's title if it comes first.
+fn settings_span(rows: &[SettingsRow], anchor: usize, metrics: MenuMetrics) -> Range<f32> {
     let mut group = None;
-    for (index, entry) in rows.iter().enumerate().skip(start) {
-        let cost = metrics.row_height
-            + u32::from(index > start) * metrics.row_gap
-            + u32::from(group != Some(entry.group)) * (metrics.group_height() + metrics.row_gap);
-        if cost > budget {
-            return index;
+    let mut end = 0;
+    let mut span = 0..0;
+    for (index, entry) in rows.iter().enumerate() {
+        let start = end + u32::from(index > 0) * metrics.row_gap;
+        let titled = group.replace(entry.group) != Some(entry.group);
+        end = start
+            + metrics.row_height
+            + u32::from(titled) * (metrics.group_height() + metrics.row_gap);
+        span = start..end;
+        if index == anchor {
+            break;
         }
-        budget -= cost;
-        group = Some(entry.group);
     }
-    rows.len()
+    span.start as f32..span.end as f32
 }
 
-fn settings_pager(
-    window: Range<usize>,
-    len: usize,
-    visit: u64,
-    can_browse: bool,
-    browse_row: Option<usize>,
-) -> Element<'static, Message> {
-    let arrow = |icon, label, index: Option<usize>| {
-        let glyph = symbol(icon, 16, if index.is_some() { MUTED } else { INACTIVE });
-        let control = button(container(glyph).center(Fill))
-            .width(SETTINGS_PAGER_HEIGHT)
-            .height(SETTINGS_PAGER_HEIGHT)
-            .padding(0)
-            .on_press_maybe(
-                index.map(|index| Message::Remote(Input::SettingsWindow { visit, index })),
-            )
-            .style(|_, status| control_style(false, status));
-        hint_tooltip(control.into(), text(label).size(15).into())
-    };
-    let hint = if can_browse {
-        "Focus Back, then ↑↓ to browse"
-    } else {
-        ""
-    };
-    let position = browse_row.map_or_else(
-        || format!("{}–{} of {len}", window.start + 1, window.end),
-        |index| format!("Row {} of {len}", index + 1),
-    );
-    row![
-        container(
-            text(hint)
-                .size(13)
-                .color(MUTED)
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Fill)
-        .clip(true),
-        text(position).size(14).color(MUTED),
-        arrow(
-            PREVIOUS_ICON,
-            "Previous settings",
-            window.start.checked_sub(1)
-        ),
-        arrow(
-            CHEVRON_ICON,
-            "Next settings",
-            (window.end < len).then_some(window.end)
-        ),
-    ]
-    .spacing(6)
-    .align_y(iced::Alignment::Center)
-    .height(SETTINGS_PAGER_HEIGHT)
-    .into()
+fn settings_height(rows: &[SettingsRow], metrics: MenuMetrics) -> f32 {
+    settings_span(rows, usize::MAX, metrics).end
 }
 
 fn settings_value<'a>(
@@ -2872,7 +2733,7 @@ mod tests {
         assert!(metrics.audio_height(true, true) as f32 <= available);
         let rail = 32 + 30 + 12 + metrics.back_height + 5 * metrics.row_height;
         assert!((rail + 8 * metrics.row_gap) as f32 <= available);
-        assert!(list_capacity(available, false, false) >= 6);
+        assert!(list_room(available, false, false) >= 6.0 * 70.0);
     }
 
     #[test]
@@ -3033,27 +2894,6 @@ mod tests {
     }
 
     #[test]
-    fn display_picker_keeps_focus_visible_at_compact_heights() {
-        for height in [288.0, 300.0, 320.0, 350.0, 420.0, 601.0] {
-            let available = height - 2.0 * vertical_inset(height);
-            let metrics = menu_metrics(available).grouped();
-            let budget = picker_budget(available, metrics, true);
-            for anchor in 0..40 {
-                let window = picker_window(40, anchor, budget, metrics);
-                assert!(window.contains(&anchor));
-                let shown = window.len() as u32;
-                assert!(
-                    shown * metrics.row_height
-                        + (shown - 1) * metrics.row_gap
-                        + metrics.section_gap
-                        + SETTINGS_PAGER_HEIGHT
-                        <= budget
-                );
-            }
-        }
-    }
-
-    #[test]
     fn network_scan_keeps_the_page_and_back_available_through_refresh() {
         let apps = Apps::default();
         let mut nav = Navigation::default();
@@ -3186,33 +3026,21 @@ mod tests {
     }
 
     #[test]
-    fn settings_window_keeps_focused_row_and_groups_in_the_height_budget() {
-        let rows: Vec<_> = (0..40)
-            .map(|index| {
-                settings_row(
-                    &index.to_string(),
-                    if index < 20 {
-                        "Connection"
-                    } else {
-                        "Available networks"
-                    },
-                    true,
-                )
-            })
+    fn a_row_is_found_below_its_group_titles() {
+        let rows: Vec<_> = (0..4)
+            .map(|index| settings_row(&index.to_string(), ["a", "b"][index / 2], true))
             .collect();
         let metrics = menu_metrics(288.0).grouped();
-        let budget = 185;
-        for anchor in 0..rows.len() {
-            let window = settings_window(&rows, anchor, metrics, budget);
-            let groups = 1 + u32::from(window.contains(&19) && window.contains(&20));
-            assert!(window.contains(&anchor));
-            assert!(
-                metrics.grouped_rows_height(window.len() as u32, groups)
-                    + metrics.section_gap
-                    + SETTINGS_PAGER_HEIGHT
-                    <= budget
-            );
-        }
+        assert_eq!(
+            settings_height(&rows, metrics),
+            metrics.grouped_rows_height(4, 2) as f32
+        );
+        assert_eq!(settings_span(&rows, 0, metrics).start, 0.0);
+        let title = (metrics.group_height() + metrics.row_gap) as f32;
+        let last = settings_span(&rows, 3, metrics);
+        assert_eq!(last.end - last.start, metrics.row_height as f32);
+        let titled = settings_span(&rows, 2, metrics);
+        assert_eq!(titled.end - titled.start, metrics.row_height as f32 + title);
     }
 
     #[test]
@@ -3224,8 +3052,6 @@ mod tests {
         let rows: Vec<_> = (0..24)
             .map(|index| settings_row(&index.to_string(), "Paired devices", false))
             .collect();
-        let metrics = menu_metrics(288.0).grouped();
-        let budget = 185;
         nav.set_settings_rows(&rows, false, false);
 
         let mut seen = vec![false; rows.len()];
@@ -3233,7 +3059,7 @@ mod tests {
             nav.input(Input::Right, &apps);
             assert!(nav.back_focused);
             assert_eq!(nav.settings_focus, None);
-            seen[settings_window(&rows, nav.settings_anchor, metrics, budget)].fill(true);
+            seen[nav.settings_anchor] = true;
             nav.input(Input::Down, &apps);
             nav.set_settings_rows(&rows, false, false);
         }
@@ -3476,6 +3302,7 @@ mod tests {
     #[test]
     fn home_clears_app_menu_and_invalidates_old_power_confirmation() {
         let apps = Apps {
+            scanned: true,
             registered: vec![crate::apps::Registered::fixture("fixture")],
             ..Apps::default()
         };
@@ -3576,6 +3403,7 @@ mod tests {
 
     fn registered_apps(ids: &[&str]) -> Apps {
         Apps {
+            scanned: true,
             registered: ids.iter().map(|id| Registered::fixture(id)).collect(),
             ..Apps::default()
         }
@@ -3647,7 +3475,7 @@ mod tests {
     fn pointer_can_page_without_selecting_and_cannot_select_from_menus() {
         let apps = registered_apps(&["one", "two", "three"]);
         let mut nav = Navigation::default();
-        assert_eq!(nav.input(Input::AppPage(2), &apps), None);
+        assert_eq!(nav.input(Input::Scroll(2), &apps), None);
         assert_eq!(nav.hold_target(), Some("three"));
         assert_eq!(
             nav.select_app("three".into(), &apps),
@@ -3655,7 +3483,7 @@ mod tests {
         );
 
         nav.activate(Action::Settings);
-        assert_eq!(nav.input(Input::AppPage(0), &apps), None);
+        assert_eq!(nav.input(Input::Scroll(0), &apps), None);
         assert_eq!(nav.select_app("one".into(), &apps), None);
         nav.show_app_menu("one".into(), &apps);
         assert_eq!(nav.app_menu, None);
@@ -3701,7 +3529,7 @@ mod tests {
         let mut apps = registered_apps(&["one", "two"]);
         apps.running = vec!["two".into()];
         let mut nav = Navigation::default();
-        nav.input(Input::AppPage(1), &apps);
+        nav.input(Input::Scroll(1), &apps);
         nav.hold_select(&apps);
         assert_eq!(nav.hold_target(), None);
         assert_eq!(nav.app_menu, Some(AppCommand::Open));
@@ -3721,7 +3549,7 @@ mod tests {
         let mut apps = registered_apps(&["one", "two"]);
         apps.running = vec!["two".into()];
         let mut nav = Navigation::default();
-        nav.input(Input::AppPage(1), &apps);
+        nav.input(Input::Scroll(1), &apps);
         nav.hold_select(&apps);
         nav.input(Input::Down, &apps);
         assert_eq!(nav.app_menu, Some(AppCommand::Close));
@@ -3746,7 +3574,7 @@ mod tests {
     fn pointer_back_message_dismisses_held_app_menu_and_restores_card() {
         let mut tivi = crate::Tivi::new();
         tivi.apps = registered_apps(&["one", "two"]);
-        tivi.navigation.input(Input::AppPage(1), &tivi.apps);
+        tivi.navigation.input(Input::Scroll(1), &tivi.apps);
         tivi.navigation.hold_select(&tivi.apps);
         assert_eq!(tivi.navigation.app_menu, Some(AppCommand::Open));
         assert!(!tivi.navigation.back_focused);
@@ -3855,36 +3683,20 @@ mod tests {
         nav.reconcile(&apps);
         assert_eq!(nav.input(Input::Activate, &apps), None);
         assert!(nav.at_rest());
-        assert!(list_capacity(700.0, false, true) > list_capacity(700.0, false, false));
-    }
-
-    #[test]
-    fn app_list_keeps_focus_visible_at_every_height() {
-        for compact in [false, true] {
-            for height in [100.0, 288.0, 460.0, 670.0, 1080.0] {
-                let capacity = list_capacity(height, compact, false);
-                assert!(list_window(capacity, 0, 0).is_empty());
-                for index in 0..24 {
-                    let window = list_window(capacity, 24, index);
-                    assert!(window.contains(&index));
-                    assert!(window.end <= 24);
-                }
-            }
-        }
+        assert!(list_room(700.0, false, true) > list_room(700.0, false, false));
     }
 
     #[test]
     fn compact_home_fits_two_apps_or_full_app_menu_and_an_error() {
         for height in [288.0, 300.0, 320.0] {
             let available = height - 2.0 * vertical_inset(height);
-            let (row, focused, pager) = list_metrics(true);
-            let rows = list_capacity(available, true, false) as u32;
-            assert!(rows >= 2, "{rows} at {height}");
-            let list = pager + PAGER_GAP + focused + (rows - 1) * row;
+            let (row, focused) = list_metrics(true);
+            let list = list_room(available, true, false);
+            assert!(list >= (row + focused) as f32, "{list} at {height}");
             for compact_header in [false, true] {
                 let (header, _, _) = header_metrics(compact_header);
-                let used = header + list + 2 * home_gap(true) + APP_ERROR_HEIGHT;
-                assert!(used as f32 <= available);
+                let used = header + 2 * home_gap(true) + APP_ERROR_HEIGHT;
+                assert!(used as f32 + list <= available);
             }
             let metrics = menu_metrics(available);
             let menu = metrics.back_height

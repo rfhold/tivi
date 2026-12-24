@@ -32,6 +32,8 @@ const CLOSE_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Apps {
+    /// False until the first look at what is installed.
+    pub(crate) scanned: bool,
     pub(crate) registered: Vec<Registered>,
     pub(crate) running: Vec<String>,
     pub(crate) windows_error: Option<String>,
@@ -231,11 +233,13 @@ pub(crate) async fn scan() -> Apps {
     let registered = registered.unwrap_or_default();
     match windows {
         Ok(windows) => Apps {
+            scanned: true,
             running: running_apps(&windows, &registered, id()),
             registered,
             windows_error: None,
         },
         Err(error) => Apps {
+            scanned: true,
             registered,
             running: Vec::new(),
             windows_error: Some(error),

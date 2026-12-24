@@ -3,6 +3,7 @@ mod bar;
 mod config;
 mod device;
 mod dots;
+mod glide;
 mod launcher;
 mod overlay;
 mod remote;

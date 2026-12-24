@@ -2,6 +2,7 @@
 //! and settings.
 
 use std::error::Error;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use iced::keyboard::{self, Key, key::Named};
@@ -15,6 +16,7 @@ use iced_layershell::to_layer_message;
 use zbus::fdo::RequestNameFlags;
 
 use crate::apps::{self, OpenWindow, Place, Registered};
+use crate::glide::glide;
 use crate::ui::app_art;
 use crate::{dots, ui};
 
@@ -84,7 +86,6 @@ struct Launcher {
     windows: Vec<OpenWindow>,
     found: Vec<Entry>,
     selected: usize,
-    first: usize,
     scrolled: f32,
     busy: bool,
     error: Option<String>,
@@ -213,7 +214,6 @@ impl Launcher {
             windows: Vec::new(),
             found: Vec::new(),
             selected: 0,
-            first: 0,
             scrolled: 0.0,
             busy: false,
             error: None,
@@ -240,7 +240,6 @@ impl Launcher {
 
     fn select(&mut self, index: usize) {
         self.selected = index.min(self.found.len().saturating_sub(1));
-        self.first = scroll_to(&self.found, self.first, self.selected);
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -422,10 +421,8 @@ impl Launcher {
             .into();
         }
         let mut rows = column![];
-        let shown = visible(&self.found, self.first);
         let mut section = None;
-        for index in shown {
-            let entry = self.found[index];
+        for (index, &entry) in self.found.iter().enumerate() {
             if section.replace(entry.section()) != Some(entry.section()) {
                 rows = rows.push(
                     container(text(entry.section()).size(14).color(ui::INACTIVE))
@@ -435,7 +432,15 @@ impl Launcher {
             }
             rows = rows.push(self.row(index, entry));
         }
-        rows.into()
+        // Each search starts from its best match.
+        let mut key = DefaultHasher::new();
+        self.query.hash(&mut key);
+        glide(
+            rows,
+            span(&self.found, self.selected),
+            LIST_HEIGHT as f32,
+            key.finish(),
+        )
     }
 
     fn row(&self, index: usize, entry: Entry) -> Element<'_, Message> {
@@ -614,29 +619,17 @@ fn rank(words: &[&str], fields: &[&str]) -> Option<u8> {
     })
 }
 
-/// The entries that fit in the list from `first`, counting section captions.
-fn visible(found: &[Entry], first: usize) -> Range<usize> {
-    let mut room = LIST_HEIGHT;
-    let mut end = first;
+/// Where an entry is in the list, with its section's caption if it comes first.
+fn span(found: &[Entry], selected: usize) -> Range<f32> {
     let mut section = None;
-    while let Some(entry) = found.get(end) {
+    let mut end = 0;
+    let mut span = 0..0;
+    for entry in found.iter().take(selected + 1) {
         let caption = u32::from(section.replace(entry.section()) != Some(entry.section()));
-        let Some(left) = room.checked_sub(ROW + caption * CAPTION) else {
-            break;
-        };
-        room = left;
-        end += 1;
+        span = end..end + ROW + caption * CAPTION;
+        end = span.end;
     }
-    first..end
-}
-
-/// The nearest first entry that keeps the selected one in view.
-fn scroll_to(found: &[Entry], first: usize, selected: usize) -> usize {
-    let mut first = first.min(selected);
-    while !found.is_empty() && !visible(found, first).contains(&selected) {
-        first += 1;
-    }
-    first
+    span.start as f32..span.end as f32
 }
 
 #[cfg(test)]
@@ -691,16 +684,20 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_stays_in_view() {
-        let names: Vec<_> = (0..30).map(|n| format!("app {n:02}")).collect();
-        let names: Vec<_> = names.iter().map(String::as_str).collect();
-        let mut launcher = launcher(vec![window(1, "x", "y")], &names);
-        for rows in [1, 7, 6, 100, -3, -6, -100] {
-            let _ = launcher.update(Message::Move(rows));
-            let shown = visible(&launcher.found, launcher.first);
-            assert!(shown.contains(&launcher.selected), "{rows}: {shown:?}");
-        }
-        assert_eq!((launcher.selected, launcher.first), (0, 0));
+    fn an_entry_is_found_below_its_captions() {
+        let mut launcher = launcher(vec![window(1, "x", "y")], &["one", "two"]);
+        let _ = launcher.update(Message::Move(100));
+        assert_eq!(launcher.selected, 2);
+        let (row, caption) = (ROW as f32, CAPTION as f32);
+        assert_eq!(span(&launcher.found, 0), 0.0..row + caption);
+        assert_eq!(
+            span(&launcher.found, 1),
+            row + caption..2.0 * (row + caption)
+        );
+        assert_eq!(
+            span(&launcher.found, 2),
+            2.0 * (row + caption)..3.0 * row + 2.0 * caption
+        );
     }
 
     #[test]
