@@ -1,6 +1,6 @@
 [package]
 name = "tivi"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 
 [dependencies]
@@ -28,6 +28,8 @@ zbus = { version = "6.5", default-features = false, features = ["proxy", "servic
 winit-common = { version = "=0.31.0-beta.2", default-features = false }
 winit-core = { version = "=0.31.0-beta.2", default-features = false }
 
-# Keeps transparency on Wayland. See vendor/README.md.
+# Small fixes. See vendor/README.md.
 [patch.crates-io]
 softbuffer = { path = "vendor/softbuffer" }
+iced_layershell = { path = "vendor/iced_layershell" }
+iced_sessionlock = { path = "vendor/iced_sessionlock" }
