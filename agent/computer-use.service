@@ -1,7 +1,0 @@
-[Unit]
-Description=Computer Use backend for the TV agent
-
-[Service]
-ExecStart=/usr/bin/computer-use-native
-Restart=on-failure
-RestartSec=2
