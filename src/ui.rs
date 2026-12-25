@@ -1,18 +1,22 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 
 use iced::widget::{
-    Space, button, column, container, image, mouse_area, responsive, row, stack, svg, text, tooltip,
+    Space, button, column, container, image, mouse_area, opaque, responsive, row, stack, svg, text,
+    tooltip,
 };
 use iced::{Border, Color, Element, Fill, Length};
 
 use crate::Message;
 use crate::apps::{Apps, Registered};
+use crate::config::Mode;
 use crate::device::{AudioAction, AudioState, PowerAction, PowerState};
 use crate::dots::{self, Picture};
 use crate::glide::glide;
 use crate::settings::{Page as SettingsPage, Row as SettingsRow};
 use crate::tray::{Graphic, Icon};
+use crate::waiting::{Shape, waiting};
 
 #[path = "app_art.rs"]
 pub(crate) mod app_art;
@@ -34,6 +38,7 @@ pub(crate) const FAILED: Color = Color::from_rgb8(255, 122, 105);
 
 /// Room for the split layout: a list beside large dot artwork or a detail pane.
 const SPLIT: iced::Size = iced::Size::new(860.0, 600.0);
+/// The list on a split settings page.
 const LIST_WIDTH: u32 = 520;
 const RAIL_WIDTH: u32 = 290;
 /// How far the lit dots run behind a focused row; the narrowest row is wider.
@@ -132,6 +137,7 @@ pub(crate) enum Action {
     Audio(AudioAction),
     PowerOption(PowerAction),
     ConfirmPower { action: PowerAction, visit: u64 },
+    SwitchMode(Mode),
 }
 
 impl Action {
@@ -147,6 +153,7 @@ impl Action {
             Self::Audio(AudioAction::Up) => "Volume Up",
             Self::Audio(AudioAction::ToggleMute) => "Mute",
             Self::PowerOption(action) | Self::ConfirmPower { action, .. } => power_label(action),
+            Self::SwitchMode(mode) => mode.switch_label(),
         }
     }
 }
@@ -171,16 +178,20 @@ fn power_icon(action: PowerAction) -> &'static [u8] {
 pub(crate) enum DeviceRequest {
     Audio(AudioAction),
     Power(PowerAction),
+    SwitchMode,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct DeviceView<'a> {
     pub(crate) audio: Option<&'a AudioState>,
+    pub(crate) audio_waiting: bool,
     pub(crate) power: &'a PowerState,
     pub(crate) busy: bool,
     pub(crate) error: Option<&'a str>,
     pub(crate) settings_rows: &'a [SettingsRow],
     pub(crate) settings_busy: bool,
+    pub(crate) settings_waiting: bool,
+    pub(crate) settings_scanning: bool,
     pub(crate) settings_error: Option<&'a str>,
     pub(crate) display_preview: bool,
 }
@@ -311,10 +322,14 @@ pub(crate) struct Navigation {
     back_focused: bool,
     apps_focused: bool,
     app_focus: Option<AppFocus>,
+    /// Apps in a row, as last drawn. Only drawing knows the room there is.
+    columns: Cell<usize>,
     app_menu: Option<AppCommand>,
     audio_available: bool,
     power_available: [bool; POWER_OPTIONS.len()],
     device_request: Option<DeviceRequest>,
+    /// What the power page offers to switch to.
+    pub(crate) other_mode: Option<Mode>,
     confirm_visit: u64,
     settings_rows: Vec<SettingsRow>,
     settings_focus: Option<usize>,
@@ -335,9 +350,11 @@ impl Default for Navigation {
             back_focused: false,
             apps_focused: false,
             app_focus: None,
+            columns: Cell::new(1),
             app_menu: None,
             audio_available: false,
             power_available: [false; POWER_OPTIONS.len()],
+            other_mode: None,
             device_request: None,
             confirm_visit: 0,
             settings_rows: Vec::new(),
@@ -707,14 +724,16 @@ impl Navigation {
     }
 
     fn actions(&self) -> impl Iterator<Item = Action> {
-        let confirm = match self.page {
+        let last = match self.page {
+            // A switch is easily undone, so it needs no confirmation.
+            Page::Power => self.other_mode.map(Action::SwitchMode),
             Page::ConfirmPower(action) => Some(Action::ConfirmPower {
                 action,
                 visit: self.confirm_visit,
             }),
             _ => None,
         };
-        self.page.actions().iter().copied().chain(confirm)
+        self.page.actions().iter().copied().chain(last)
     }
 
     fn action_enabled(&self, action: Action) -> bool {
@@ -819,25 +838,43 @@ impl Navigation {
         if self.apps_only
             && match input {
                 Input::Back | Input::NextGroup | Input::PreviousGroup => true,
-                Input::Up => self.app_index() == 0,
+                Input::Up => self.app_index() < self.columns.get(),
                 _ => apps.registered.is_empty(),
             }
         {
             // There is nowhere else to go.
             return None;
         }
+        let columns = self.columns.get().max(1);
+        let index = self.app_index();
+        let last = apps.registered.len().saturating_sub(1);
         match input {
             Input::Back => self.back(),
-            Input::Up if self.apps_focused => match self.app_index().checked_sub(1) {
+            Input::Up if self.apps_focused => match index.checked_sub(columns) {
                 Some(index) => self.focus_app_at(index, apps),
                 None => self.apps_focused = false,
             },
-            Input::Down if self.apps_focused => self.focus_app_at(self.app_index() + 1, apps),
+            Input::Down if self.apps_focused => {
+                // The last row may be short.
+                if index / columns < last / columns {
+                    self.focus_app_at((index + columns).min(last), apps);
+                }
+            }
+            Input::Left if self.apps_focused => {
+                if !index.is_multiple_of(columns) {
+                    self.focus_app_at(index - 1, apps);
+                }
+            }
+            Input::Right if self.apps_focused => {
+                if !(index + 1).is_multiple_of(columns) {
+                    self.focus_app_at(index + 1, apps);
+                }
+            }
             Input::Down => self.focus_app_at(self.app_index(), apps),
-            Input::Left | Input::Right if !self.apps_focused => {
+            Input::Left | Input::Right => {
                 self.focus = usize::from(matches!(input, Input::Right));
             }
-            Input::Up | Input::Left | Input::Right => {}
+            Input::Up => {}
             Input::Activate => {
                 if let Some(id) = self.hold_target().map(str::to_owned) {
                     return self.select_app(id, apps);
@@ -845,9 +882,8 @@ impl Navigation {
                 self.activate(self.focused());
             }
             Input::Scroll(rows) => {
-                let last = apps.registered.len().saturating_sub(1);
-                let index = self.app_index().saturating_add_signed(rows as isize);
-                self.focus_app_at(index.min(last), apps);
+                let step = (rows as isize).saturating_mul(columns as isize);
+                self.focus_app_at(index.saturating_add_signed(step).min(last), apps);
             }
             Input::NextGroup | Input::PreviousGroup => {
                 // Settings, Power, then the apps, and round again.
@@ -1039,6 +1075,12 @@ impl Navigation {
         if self.app_menu.is_some() || !self.action_enabled(action) {
             return;
         }
+        if let Action::Open(category) = action
+            && let Some(current) = self.open_category()
+        {
+            self.jump(current, category);
+            return;
+        }
         let focus_action = match action {
             Action::Audio(AudioAction::Down | AudioAction::Up) => Action::Volume,
             _ => action,
@@ -1069,6 +1111,7 @@ impl Navigation {
                 self.move_to(Page::Power, Action::PowerOption(action));
                 self.device_request = Some(DeviceRequest::Power(action));
             }
+            Action::SwitchMode(_) => self.device_request = Some(DeviceRequest::SwitchMode),
             Action::Back => unreachable!(),
         }
     }
@@ -1096,6 +1139,27 @@ impl Navigation {
             Page::Settings => self.move_to(Page::Home, Action::Settings),
             Page::AudioOutput => self.move_to(Page::Detail(Category::Audio), Action::AudioOutput),
             Page::Detail(category) => self.move_to(Page::Settings, Action::Open(category)),
+        }
+    }
+
+    fn open_category(&self) -> Option<Category> {
+        match self.page {
+            Page::Detail(category) => Some(category),
+            Page::AudioOutput => Some(Category::Audio),
+            _ => None,
+        }
+    }
+
+    /// Goes from one settings page straight to another, from the list beside it.
+    fn jump(&mut self, from: Category, to: Category) {
+        if self.display_preview {
+            // It has to be kept or put back first.
+            return;
+        }
+        if from != to || self.page == Page::AudioOutput {
+            self.move_to(Page::Detail(to), Action::Back);
+        } else if self.picker.is_some() {
+            self.close_picker();
         }
     }
 
@@ -1240,13 +1304,14 @@ pub(crate) fn view<'a>(
                     },
                 );
                 if split {
-                    let power = match navigation.actions().nth(navigation.focus) {
-                        Some(Action::PowerOption(power)) if !navigation.back_focused => power,
-                        _ => PowerAction::ShutDown,
+                    let art = match navigation.focused() {
+                        Action::PowerOption(power) => power_art(power, 260),
+                        Action::SwitchMode(mode) => dot_art(mode.icon(), mode.switch_label(), 260),
+                        _ => power_art(PowerAction::ShutDown, 260),
                     };
                     row![
                         container(content).width(LIST_WIDTH),
-                        container(power_art(power, 260)).center(Fill),
+                        container(art).center(Fill),
                     ]
                     .into()
                 } else {
@@ -1305,7 +1370,7 @@ pub(crate) fn view<'a>(
 
 /// Home at a comfortable size in the middle of a large display.
 pub(crate) fn on_desktop(home: Element<'_, Message>) -> Element<'_, Message> {
-    container(container(home).max_width(1280).max_height(860))
+    container(container(home).max_width(1640).max_height(1100))
         .center(Fill)
         .style(|_| container::Style::default().background(BACKGROUND))
         .into()
@@ -1325,7 +1390,12 @@ fn home<'a>(
     split: bool,
 ) -> Element<'a, Message> {
     let compact = available.height < 460.0;
-    let list = app_list(navigation, apps, available.height, compact, menu.is_some());
+    let menu_open = menu.is_some();
+    let list = if compact {
+        app_list(navigation, apps, available.height, menu_open)
+    } else {
+        app_grid(navigation, apps, available, menu_open)
+    };
     if !split {
         return column![]
             .extend(header)
@@ -1335,29 +1405,28 @@ fn home<'a>(
             .extend(app_error.map(app_error_note))
             .into();
     }
-    let beside: Element<'_, Message> = if let Some(menu) = menu {
-        container(container(menu).width(360))
-            .padding(iced::Padding::ZERO.left(90))
-            .into()
-    } else {
-        let art = apps.registered.get(navigation.app_index()).and_then(|app| {
-            let art = app_art::get(app.icon.as_deref());
-            Some(picture(dots::icon(
-                &app.id,
-                art.grid.as_deref()?,
-                400,
-                app.color,
-            )))
-        });
-        container(column![].extend(art)).center_x(Fill).into()
-    };
     let content = column![]
         .extend(header)
-        .push(row![container(list).width(LIST_WIDTH), beside].width(Fill))
+        .push(list)
         .spacing(home_gap(compact))
         .width(Fill);
+    let menu = menu.map(|menu| {
+        let plate = container(menu)
+            .width(400)
+            .padding([22, 14])
+            .style(|_| plate_style(16.0));
+        // A click beside it goes back, as it does on the apps.
+        mouse_area(
+            container(opaque(plate))
+                .center(Fill)
+                .style(|_| container::Style::default().background(BACKGROUND.scale_alpha(0.6))),
+        )
+        .on_press(Message::Clicked(Action::Back))
+        .into()
+    });
     // Problems drop from the top, where the overlay speaks.
     stack![content]
+        .extend(menu)
         .extend(app_error.map(|error| {
             let plate = container(text(error).size(18).color(FOCUS_TEXT))
                 .padding([8, 16])
@@ -1403,10 +1472,9 @@ fn home_gap(compact: bool) -> u32 {
     if compact { 12 } else { 46 }
 }
 
-/// Heights of a row and the focused row.
-fn list_metrics(compact: bool) -> (u32, u32) {
-    if compact { (38, 44) } else { (70, 90) }
-}
+/// Heights of a row and the focused row in a short window's list.
+const LIST_ROWS: (u32, u32) = (38, 44);
+const TILE_GAP: u32 = 10;
 
 /// The height for apps under the header, with room left for an error.
 fn list_room(available_height: f32, compact: bool, apps_only: bool) -> f32 {
@@ -1417,23 +1485,165 @@ fn list_room(available_height: f32, compact: bool, apps_only: bool) -> f32 {
         header_metrics(false).0 + home_gap(compact)
     };
     let used = header + home_gap(compact) + APP_ERROR_HEIGHT;
-    (available_height - used as f32).max(list_metrics(compact).1 as f32)
+    (available_height - used as f32).max(LIST_ROWS.1 as f32)
 }
 
+fn no_apps<'a>(apps: &Apps, shape: Shape, room: f32) -> Element<'a, Message> {
+    if apps.scanned {
+        text("No apps registered.").size(17).color(MUTED).into()
+    } else {
+        waiting(shape, room)
+    }
+}
+
+/// Home's grid for the room there is.
+struct Tiles {
+    columns: usize,
+    width: f32,
+    height: u32,
+    /// The size of an icon's dots.
+    pitch: u32,
+}
+
+impl Tiles {
+    fn new(width: f32) -> Self {
+        let (least, pitch) = match width {
+            ..700.0 => (150.0, 4),
+            ..2000.0 => (225.0, 5),
+            _ => (330.0, 7),
+        };
+        let gap = TILE_GAP as f32;
+        let columns = ((width + gap) / (least + gap)).floor().max(1.0);
+        Self {
+            columns: columns as usize,
+            width: (width + gap) / columns - gap,
+            height: dots::TILE * pitch + 70,
+            pitch,
+        }
+    }
+}
+
+fn app_grid<'a>(
+    navigation: &Navigation,
+    apps: &'a Apps,
+    available: iced::Size,
+    menu_open: bool,
+) -> Element<'a, Message> {
+    // The scroll thumb runs down the right edge.
+    let tiles = Tiles::new(available.width - 16.0);
+    let columns = tiles.columns;
+    navigation.columns.set(columns);
+    if apps.registered.is_empty() {
+        let shape = Shape::Tiles {
+            columns,
+            width: tiles.width,
+            height: tiles.height as f32,
+            gap: TILE_GAP as f32,
+            icon: (dots::TILE * tiles.pitch) as f32,
+        };
+        let room = list_room(available.height, false, navigation.apps_only);
+        return no_apps(apps, shape, room);
+    }
+    let index = navigation.app_index();
+    let mut rows = column![].spacing(TILE_GAP);
+    for (line, some) in apps.registered.chunks(columns).enumerate() {
+        let first = line * columns;
+        let line = some.iter().enumerate().map(|(place, app)| {
+            let current = navigation.apps_focused && first + place == index;
+            let focused = current && (!menu_open || navigation.back_focused);
+            app_tile(
+                app,
+                running(apps, &app.id),
+                focused,
+                current,
+                menu_open,
+                &tiles,
+            )
+        });
+        rows = rows.push(row(line).spacing(TILE_GAP));
+    }
+    let top = (index / columns) as f32 * (tiles.height + TILE_GAP) as f32;
+    glide(
+        container(rows).width(Fill),
+        top..top + tiles.height as f32,
+        list_room(available.height, false, navigation.apps_only),
+        0,
+    )
+}
+
+fn app_tile<'a>(
+    app: &'a Registered,
+    running: bool,
+    focused: bool,
+    current: bool,
+    menu_open: bool,
+    tiles: &Tiles,
+) -> Element<'a, Message> {
+    const LABEL: u32 = 32;
+    let art = match app_art::get(app.icon.as_deref()).grid {
+        Some(grid) => Some(dots::tile(&app.id, &grid, tiles.pitch, app.color)),
+        None => dots::Grid::from_svg(APPS_ICON, 33)
+            .map(|grid| dots::tile("", &grid, tiles.pitch, Some([149, 153, 162]))),
+    };
+    // Rough, but only a name that would not fit is cut.
+    let room = (tiles.width / 9.0) as usize - 2 * usize::from(running);
+    let name = text(shorten(&card_label(&app.name), room))
+        .size(17)
+        .color(if current { FOCUS_TEXT } else { MUTED })
+        .wrapping(text::Wrapping::None);
+    let name = row![name]
+        .extend(running.then(|| mark(SYSTEM)))
+        .spacing(9)
+        .align_y(iced::Alignment::Center);
+    let label = lit(
+        container(plated(name.into(), focused)).center(Fill).into(),
+        focused.then(|| dots::patch(tiles.width as u32 - 16, LABEL)),
+        LABEL,
+    );
+    let content = column![
+        container(column![].extend(art.map(picture))).center_x(Fill),
+        label
+    ]
+    .spacing(14);
+    let message = if menu_open {
+        Message::Clicked(Action::Back)
+    } else {
+        Message::AppSelected(app.id.clone())
+    };
+    let tile = button(container(content).center_y(Fill))
+        .width(tiles.width)
+        .height(tiles.height)
+        .padding([0, 8])
+        .on_press(message)
+        .style(move |_, status| {
+            let style = control_style(focused, status);
+            button::Style {
+                border: Border::default()
+                    .rounded(14)
+                    .width(if focused { 2 } else { 0 })
+                    .color(YOU),
+                ..style
+            }
+        });
+    mouse_area(tile)
+        .on_right_press(Message::AppMenu(app.id.clone()))
+        .into()
+}
+
+/// For a window too short for the grid.
 fn app_list<'a>(
     navigation: &Navigation,
     apps: &'a Apps,
     available_height: f32,
-    compact: bool,
     menu_open: bool,
 ) -> Element<'a, Message> {
+    navigation.columns.set(1);
     if apps.registered.is_empty() {
-        let note = if apps.scanned {
-            "No apps registered."
-        } else {
-            ""
+        let shape = Shape::Icons {
+            height: LIST_ROWS.0 as f32,
         };
-        return text(note).size(17).color(MUTED).into();
+        let room = list_room(available_height, true, navigation.apps_only);
+        return no_apps(apps, shape, room);
     }
     let index = navigation.app_index();
     let mut rows = column![].width(Fill);
@@ -1446,16 +1656,15 @@ fn app_list<'a>(
             running(apps, &app.id),
             focused,
             current && navigation.apps_focused,
-            compact,
             menu_open,
         ));
     }
-    let (row, focused) = list_metrics(compact);
+    let (row, focused) = LIST_ROWS;
     let top = index as f32 * row as f32;
     glide(
         rows,
         top..top + focused as f32,
-        list_room(available_height, compact, navigation.apps_only),
+        list_room(available_height, true, navigation.apps_only),
         0,
     )
 }
@@ -1465,19 +1674,13 @@ fn app_row<'a>(
     running: bool,
     focused: bool,
     current: bool,
-    compact: bool,
     menu_open: bool,
 ) -> Element<'a, Message> {
-    let (row_height, focused_height) = list_metrics(compact);
+    let (row_height, focused_height) = LIST_ROWS;
     let height = if current { focused_height } else { row_height };
-    let (icon_size, label_size) = match (compact, current) {
-        (true, _) => (24, 18),
-        (false, true) => (52, 28),
-        (false, false) => (34, 21),
-    };
-    let icon = app_icon(app_art::get(app.icon.as_deref()).graphic, icon_size);
+    let icon = app_icon(app_art::get(app.icon.as_deref()).graphic, 24);
     let label = text(card_label(&app.name))
-        .size(label_size)
+        .size(18)
         .color(if current { FOCUS_TEXT } else { MUTED })
         .wrapping(text::Wrapping::None);
     let content = row![
@@ -1813,7 +2016,7 @@ fn settings_split<'a>(
             (open && !choosing).then(|| mark(YOU)),
             selected,
         );
-        rail = rail.push(if choosing {
+        rail = rail.push(if !navigation.display_preview {
             menu_control(
                 Message::Clicked(action),
                 selected,
@@ -1959,13 +2162,6 @@ fn settings_detail<'a>(
             app_error_note("Keep the preview, or go Back to revert.")
         });
     }
-    if rows.is_empty() {
-        return if has_status {
-            body.into()
-        } else {
-            body.push(menu_note("No settings available.")).into()
-        };
-    }
 
     let budget = (available_height as u32).saturating_sub(
         metrics.back_height
@@ -1980,6 +2176,18 @@ fn settings_detail<'a>(
                 } + metrics.section_gap)
             + u32::from(has_status) * (APP_ERROR_HEIGHT + metrics.section_gap),
     );
+    if rows.is_empty() && device.settings_waiting {
+        return body
+            .push(waiting(metrics.waiting(true), budget as f32))
+            .into();
+    }
+    if rows.is_empty() {
+        return if has_status {
+            body.into()
+        } else {
+            body.push(menu_note("No settings available.")).into()
+        };
+    }
     let visit = navigation.settings_visit;
     let mut items = column![].spacing(metrics.row_gap).width(Fill);
     let mut group = None;
@@ -2008,6 +2216,10 @@ fn settings_detail<'a>(
             content,
             metrics.row_height,
         ));
+    }
+    if device.settings_scanning {
+        let room = 3 * (metrics.row_height + metrics.row_gap);
+        items = items.push(waiting(metrics.waiting(false), room as f32));
     }
     body = body.push(glide(
         items,
@@ -2286,6 +2498,12 @@ fn audio_menu<'a>(
     ]
     .spacing(metrics.row_gap)
     .width(Fill);
+    let items = if device.audio_waiting {
+        let height = 3 * metrics.row_height + 2 * metrics.group_height() + 4 * metrics.row_gap;
+        column![waiting(metrics.waiting(true), height as f32)]
+    } else {
+        items
+    };
     let show_title =
         metrics.audio_height(true, device_status(device).is_some()) as f32 <= available_height;
     mouse_area(
@@ -2354,6 +2572,7 @@ fn power_menu<'a>(
                 device.power.allows(power),
                 false,
             ),
+            Action::SwitchMode(mode) => (mode.icon(), mode.switch_label(), true, false),
             _ => unreachable!(),
         };
         let pointer_ready = !matches!(action, Action::ConfirmPower { .. })
@@ -2417,8 +2636,12 @@ fn power_menu<'a>(
 }
 
 fn power_art(action: PowerAction, size: u32) -> Element<'static, Message> {
-    match dots::Grid::from_svg(power_icon(action), 26) {
-        Some(grid) => picture(dots::icon(power_label(action), &grid, size, None)),
+    dot_art(power_icon(action), power_label(action), size)
+}
+
+fn dot_art(icon: &[u8], label: &str, size: u32) -> Element<'static, Message> {
+    match dots::Grid::from_svg(icon, 26) {
+        Some(grid) => picture(dots::icon(label, &grid, size, None)),
         None => Space::new().into(),
     }
 }
@@ -2513,6 +2736,15 @@ impl MenuMetrics {
                 height => height,
             },
             ..self
+        }
+    }
+
+    /// Blocks where rows like these will be.
+    fn waiting(self, titles: bool) -> Shape {
+        Shape::Rows {
+            height: self.row_height as f32,
+            gap: self.row_gap as f32,
+            titles: titles.then(|| self.group_height() as f32),
         }
     }
 
@@ -2777,7 +3009,7 @@ mod tests {
         assert!(metrics.audio_height(true, true) as f32 <= available);
         let rail = 32 + 30 + 12 + metrics.back_height + 5 * metrics.row_height;
         assert!((rail + 8 * metrics.row_gap) as f32 <= available);
-        assert!(list_room(available, false, false) >= 6.0 * 70.0);
+        assert!(list_room(available, false, false) >= 1.8 * Tiles::new(1176.0).height as f32);
     }
 
     #[test]
@@ -3267,6 +3499,50 @@ mod tests {
     }
 
     #[test]
+    fn the_list_beside_a_settings_page_opens_another() {
+        let mut nav = Navigation::default();
+        nav.activate(Action::Open(Category::Audio));
+        assert_eq!(nav.page, Page::Home);
+        nav.activate(Action::Settings);
+        nav.activate(Action::Open(Category::Network));
+        let visit = nav.settings_visit;
+        nav.activate(Action::Open(Category::Network));
+        assert_eq!(nav.settings_visit, visit);
+        nav.activate(Action::Open(Category::Audio));
+        assert_eq!(nav.page, Page::Detail(Category::Audio));
+        nav.activate(Action::AudioOutput);
+        nav.activate(Action::Open(Category::Audio));
+        assert_eq!(nav.page, Page::Detail(Category::Audio));
+        nav.activate(Action::Open(Category::Display));
+        nav.display_preview = true;
+        nav.activate(Action::Open(Category::Network));
+        assert_eq!(nav.page, Page::Detail(Category::Display));
+        nav.display_preview = false;
+        nav.activate(Action::Back);
+        assert_eq!(nav.page, Page::Settings);
+        assert_eq!(nav.focused(), Action::Open(Category::Display));
+    }
+
+    #[test]
+    fn the_power_page_switches_modes_only_where_it_can() {
+        let apps = Apps::default();
+        let mut nav = Navigation {
+            other_mode: Some(Mode::Pc),
+            ..Navigation::default()
+        };
+        nav.activate(Action::Power);
+        nav.input(Input::Right, &apps);
+        assert_eq!(nav.focused(), Action::SwitchMode(Mode::Pc));
+        nav.input(Input::Activate, &apps);
+        assert_eq!(nav.take_device_request(), Some(DeviceRequest::SwitchMode));
+
+        let mut nav = Navigation::default();
+        nav.activate(Action::Power);
+        nav.activate(Action::SwitchMode(Mode::Pc));
+        assert_eq!(nav.take_device_request(), None);
+    }
+
+    #[test]
     fn power_requires_a_second_activation_and_back_restores_the_selected_row() {
         let apps = Apps::default();
         let mut nav = Navigation {
@@ -3735,10 +4011,46 @@ mod tests {
     }
 
     #[test]
+    fn arrows_move_through_the_grid_and_a_short_last_row() {
+        let apps = registered_apps(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+        let mut nav = Navigation::default();
+        nav.columns.set(3);
+        let mut go = |input, expected: &str| {
+            nav.input(input, &apps);
+            assert_eq!(nav.hold_target(), Some(expected), "{input:?}");
+        };
+        go(Input::Down, "a");
+        go(Input::Left, "a");
+        go(Input::Right, "b");
+        go(Input::Right, "c");
+        go(Input::Right, "c");
+        go(Input::Down, "f");
+        go(Input::Down, "h");
+        go(Input::Down, "h");
+        go(Input::Right, "h");
+        go(Input::Up, "e");
+        go(Input::Scroll(-1), "b");
+        go(Input::Scroll(9), "h");
+        nav.input(Input::Scroll(-9), &apps);
+        nav.input(Input::Up, &apps);
+        assert_eq!(nav.hold_target(), None);
+    }
+
+    #[test]
+    fn tiles_fill_the_width() {
+        for width in [100.0, 500.0, 1176.0, 1536.0, 2456.0] {
+            let tiles = Tiles::new(width);
+            let used = tiles.columns as f32 * (tiles.width + TILE_GAP as f32) - TILE_GAP as f32;
+            assert!((used - width).abs() < 0.1, "{width}: {}", tiles.columns);
+        }
+        assert_eq!(Tiles::new(1176.0).columns, 5);
+    }
+
+    #[test]
     fn compact_home_fits_two_apps_or_full_app_menu_and_an_error() {
         for height in [288.0, 300.0, 320.0] {
             let available = height - 2.0 * vertical_inset(height);
-            let (row, focused) = list_metrics(true);
+            let (row, focused) = LIST_ROWS;
             let list = list_room(available, true, false);
             assert!(list >= (row + focused) as f32, "{list} at {height}");
             for compact_header in [false, true] {

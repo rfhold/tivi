@@ -18,7 +18,7 @@ use zbus::fdo::RequestNameFlags;
 use crate::apps::{self, OpenWindow, Place, Registered};
 use crate::glide::glide;
 use crate::ui::app_art;
-use crate::{clips, device, dots, session, ui};
+use crate::{clips, device, dots, mode, session, ui};
 
 const NAME: &str = "io.github.rfhold.Tivi.Launcher";
 const PATH: &str = "/io/github/rfhold/Tivi/Launcher";
@@ -31,12 +31,13 @@ const CAPTION: u32 = 34;
 const LOCK: &str = "lock";
 const SLEEP: &str = "sleep";
 const LOG_OUT: &str = "log-out";
+const MODE: &str = "mode";
 const PAGE: i32 = 6;
 const SCROLL_ROW: f32 = 40.0;
 
 /// Pages that open in a window of their own, with the word `tivi` takes, and
 /// what else can be done from here.
-const PAGES: [(&str, &str, &str); 12] = [
+const PAGES: [(&str, &str, &str); 13] = [
     ("Wi-Fi / Network", "Settings", "network"),
     ("Bluetooth", "Settings", "bluetooth"),
     ("Display", "Settings", "display"),
@@ -49,6 +50,7 @@ const PAGES: [(&str, &str, &str); 12] = [
     ("Lock", "Session", LOCK),
     ("Sleep", "Session", SLEEP),
     ("Log Out", "Session", LOG_OUT),
+    ("Switch to HTPC Mode", "For a TV", MODE),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,12 +377,11 @@ impl Launcher {
                     started.map(drop).map_err(|error| error.to_string()),
                 ))
             }
+            (Entry::Page(index), _) if PAGES[index].2 == MODE => {
+                Task::perform(mode::switch(), Message::Done)
+            }
             (Entry::Page(index), _) => {
-                let started = std::env::current_exe()
-                    .and_then(|tivi| std::process::Command::new(tivi).arg(PAGES[index].2).spawn());
-                Task::done(Message::Done(
-                    started.map(drop).map_err(|error| error.to_string()),
-                ))
+                Task::perform(apps::open_page(PAGES[index].2), Message::Done)
             }
             (entry, _) => match self.app_of(entry) {
                 Some(app) => Task::perform(apps::start(app.clone()), Message::Done),
@@ -611,7 +612,9 @@ impl Launcher {
             Some(Entry::Window(_)) => "Switch to it",
             Some(&Entry::App(app)) if self.window_of(app).is_some() => "Switch to it",
             Some(Entry::Clip(_)) => "Copy it",
-            Some(&Entry::Page(page)) if [LOCK, SLEEP, LOG_OUT].contains(&PAGES[page].2) => "Do it",
+            Some(&Entry::Page(page)) if [LOCK, SLEEP, LOG_OUT, MODE].contains(&PAGES[page].2) => {
+                "Do it"
+            }
             _ => "Open",
         };
         let close = if self.clips.is_some() {
@@ -668,6 +671,7 @@ fn page_icon(page: usize) -> &'static [u8] {
         LOCK | "idle-times" => include_bytes!("icons/lock.svg"),
         SLEEP => include_bytes!("icons/sleep.svg"),
         LOG_OUT => include_bytes!("icons/log-out.svg"),
+        MODE => include_bytes!("icons/tv.svg"),
         _ => include_bytes!("icons/power.svg"),
     }
 }
@@ -719,6 +723,7 @@ fn find(query: &str, windows: &[OpenWindow], apps: &[Registered]) -> Vec<Entry> 
         let ranked = PAGES
             .iter()
             .enumerate()
+            .filter(|(_, page)| page.2 != MODE || mode::other().is_some())
             .map(|(index, page)| (rank(&words, &[page.0, page.1]), Entry::Page(index)));
         section(ranked.collect());
     }

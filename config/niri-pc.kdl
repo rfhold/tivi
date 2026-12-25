@@ -1,6 +1,39 @@
 // Written by `tivi setup pc`. Put your own changes in another file.
 spawn-at-startup "systemctl" "--user" "start" "tivi-desktop.service" "tivi-overlay.service" "tivi-bar.service" "tivi-idle.service" "tivi-admin.service" "tivi-clipboard.service"
 
+// Window borders in Tivi's colours.
+prefer-no-csd
+
+layout {
+    focus-ring {
+        off
+    }
+    border {
+        on
+        width 2
+        active-color "#faf5eb"
+        inactive-color "#2a2c32"
+        urgent-color "#ff7a69"
+    }
+    tab-indicator {
+        active-color "#faf5eb"
+        inactive-color "#797d85"
+        urgent-color "#ff7a69"
+    }
+    insert-hint {
+        color "#b3c7e650"
+    }
+}
+
+overview {
+    backdrop-color "#09090b"
+}
+
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+
 window-rule {
     match app-id="^tivi$"
     open-floating true
@@ -15,6 +48,7 @@ binds {
     Mod+V repeat=false hotkey-overlay-title="Clipboard history" { spawn "tivi" "clipboard"; }
     Mod+Shift+Q repeat=false hotkey-overlay-title="Power" { spawn "tivi" "power"; }
     Mod+Shift+S repeat=false hotkey-overlay-title="Settings" { spawn "tivi" "settings"; }
+    Mod+Shift+T repeat=false hotkey-overlay-title="Switch to HTPC mode" { spawn "tivi" "mode" "toggle"; }
     Mod+Alt+L repeat=false hotkey-overlay-title="Lock the screen" { spawn "systemctl" "--user" "start" "tivi-lock.service"; }
 
     XF86AudioRaiseVolume allow-when-locked=true { spawn "tivi" "volume" "up"; }

@@ -6,6 +6,39 @@ hotkey-overlay {
     skip-at-startup
 }
 
+// Window borders in Tivi's colours.
+prefer-no-csd
+
+layout {
+    focus-ring {
+        off
+    }
+    border {
+        on
+        width 2
+        active-color "#faf5eb"
+        inactive-color "#2a2c32"
+        urgent-color "#ff7a69"
+    }
+    tab-indicator {
+        active-color "#faf5eb"
+        inactive-color "#797d85"
+        urgent-color "#ff7a69"
+    }
+    insert-hint {
+        color "#b3c7e650"
+    }
+}
+
+overview {
+    backdrop-color "#09090b"
+}
+
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+
 window-rule {
     match app-id="^tivi$"
     open-fullscreen true
@@ -16,6 +49,19 @@ binds {
     XF86AudioRaiseVolume allow-inhibiting=false { spawn "wpctl" "set-volume" "--limit" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
     XF86AudioLowerVolume allow-inhibiting=false { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
     XF86AudioMute allow-inhibiting=false repeat=false { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+
+    // For a computer that is only sometimes a TV.
+    Mod+Space repeat=false hotkey-overlay-title="Show Home" { spawn "tivi" "open"; }
+    Mod+Shift+T repeat=false hotkey-overlay-title="Switch to PC mode" { spawn "tivi" "mode" "toggle"; }
+    Mod+Alt+L repeat=false hotkey-overlay-title="Lock the screen" { spawn "systemctl" "--user" "start" "tivi-lock.service"; }
+    XF86AudioMicMute repeat=false allow-when-locked=true { spawn "tivi" "mic" "mute"; }
+    XF86AudioPlay repeat=false allow-when-locked=true { spawn "tivi" "media" "play"; }
+    XF86AudioPause repeat=false allow-when-locked=true { spawn "tivi" "media" "play"; }
+    XF86AudioStop repeat=false allow-when-locked=true { spawn "tivi" "media" "stop"; }
+    XF86AudioNext repeat=false allow-when-locked=true { spawn "tivi" "media" "next"; }
+    XF86AudioPrev repeat=false allow-when-locked=true { spawn "tivi" "media" "previous"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "tivi" "brightness" "up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "tivi" "brightness" "down"; }
 }
 
 // What Tivi's settings page saved.

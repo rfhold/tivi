@@ -1,5 +1,6 @@
 //! What this Tivi does. A mode is only a set of defaults; nothing outside this
-//! file may ask which mode is on, only what a flag says.
+//! file may ask which mode is on, only what a flag says. Switching modes is the
+//! one exception.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -59,6 +60,35 @@ impl Default for Idle {
 }
 
 impl Mode {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Htpc => "htpc",
+            Self::Pc => "pc",
+        }
+    }
+
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Htpc => Self::Pc,
+            Self::Pc => Self::Htpc,
+        }
+    }
+
+    pub(crate) fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Htpc => include_bytes!("icons/tv.svg"),
+            Self::Pc => include_bytes!("icons/display.svg"),
+        }
+    }
+
+    /// For a control that changes to this mode.
+    pub(crate) fn switch_label(self) -> &'static str {
+        match self {
+            Self::Htpc => "Switch to HTPC Mode",
+            Self::Pc => "Switch to PC Mode",
+        }
+    }
+
     fn flags(self) -> Flags {
         match self {
             Self::Htpc => Flags {
@@ -144,6 +174,18 @@ pub(crate) fn flags() -> Flags {
 
 pub(crate) fn idle() -> Idle {
     settings().1
+}
+
+/// As the file has it now, for switching.
+pub(crate) fn saved_mode(config_home: &Path) -> Result<Mode, String> {
+    let path = file(config_home);
+    match std::fs::read_to_string(&path) {
+        Ok(contents) => toml::from_str::<File>(&contents)
+            .map(|file| file.mode)
+            .map_err(|error| format!("Could not read Tivi’s settings: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Mode::default()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 /// As the file has it now, for the page that changes it.

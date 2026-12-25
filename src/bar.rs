@@ -24,7 +24,7 @@ use zbus::fdo::RequestNameFlags;
 use crate::glide::glide;
 use crate::status::{self, Battery, Bluetooth, Desk, Media, Network, Notices, Sound, Update};
 use crate::tray::{self, Choice};
-use crate::{apps, device, dots, ui};
+use crate::{apps, device, dots, mode, ui};
 
 const NAME: &str = "io.github.rfhold.Tivi.Bar";
 const PATH: &str = "/io/github/rfhold/Tivi/Bar";
@@ -81,6 +81,7 @@ enum Item {
     Night,
     Microphone,
     Profile,
+    Mode,
     Volume,
     Brightness,
     Previous,
@@ -612,6 +613,7 @@ impl Bar {
             (Item::Night, self.night.is_some()),
             (Item::Microphone, self.sound.mic_muted.is_some()),
             (Item::Profile, self.profile.is_some()),
+            (Item::Mode, mode::other().is_some()),
         ]
         .into_iter()
         .filter_map(|(item, there)| there.then_some(item))
@@ -688,6 +690,7 @@ impl Bar {
                 };
                 Task::perform(status::set_profile(next), done)
             }
+            Item::Mode => Task::perform(mode::switch(), done),
             Item::Volume => Task::perform(device::toggle_mute(), done),
             Item::Brightness => Task::none(),
             Item::Previous | Item::Play | Item::Next => match &self.media {
@@ -1060,6 +1063,7 @@ impl Bar {
                 let on = self.night == Some(true);
                 (icon!("moon"), "Night light", on_off(on), on)
             }
+            Item::Mode => (icon!("tv"), "HTPC mode", on_off(false), false),
             Item::Microphone => {
                 let on = self.sound.mic_muted == Some(false);
                 let state = if on { "On" } else { "Muted" };

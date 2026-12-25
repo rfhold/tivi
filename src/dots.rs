@@ -1,17 +1,28 @@
 //! Dot artwork for the Scope look: the clock, levels, focus and large icons.
 //! Pictures are cached, because the renderer keys its own cache on the handle.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use iced::widget::image::Handle;
 
-/// Pixels per logical point; matches the TV's 4K output at scale 3.
-const SCALE: f32 = 3.0;
-const CACHE_LIMIT: usize = 32;
+thread_local! {
+    /// Pixels per logical point, 3 where nobody asked the display.
+    static SCALE: Cell<f32> = const { Cell::new(3.0) };
+}
+
+/// Sets the scale of the display that the next pictures are for.
+pub(crate) fn set_scale(scale: f32) {
+    SCALE.set(scale.clamp(1.0, 4.0));
+}
+
+/// Home shows an icon for every app at once.
+const CACHE_LIMIT: usize = 512;
 const GRID: u32 = 60;
+/// Dots along a side of an icon on Home.
+pub(crate) const TILE: u32 = 33;
 pub(crate) const YOU: [u8; 3] = [250, 245, 235];
 pub(crate) const SYSTEM: [u8; 3] = [179, 199, 230];
 pub(crate) const FAILED: [u8; 3] = [255, 122, 105];
@@ -75,6 +86,11 @@ enum Key {
         size: u32,
         tint: Option<[u8; 3]>,
     },
+    Tile {
+        name: String,
+        pitch: u32,
+        tint: Option<[u8; 3]>,
+    },
     Failed,
 }
 
@@ -86,6 +102,25 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
+    /// How much of each dot shows, from 0 to 1.
+    pub(crate) fn alphas(&self) -> Vec<f32> {
+        let alpha = |cell: &[u8; 4]| f32::from(cell[3]) / 255.0;
+        self.cells.iter().map(alpha).collect()
+    }
+
+    /// The same icon with fewer, larger dots.
+    pub(crate) fn coarser(&self, side: u32) -> Self {
+        let pixels = self.cells.iter().flatten().copied().collect();
+        let image = image::RgbaImage::from_raw(self.side, self.side, pixels)
+            .expect("a grid has a cell for each dot");
+        let small =
+            image::imageops::resize(&image, side, side, image::imageops::FilterType::Triangle);
+        Self {
+            side,
+            cells: small.pixels().map(|pixel| pixel.0).collect(),
+        }
+    }
+
     pub(crate) fn from_image(image: &image::RgbaImage) -> Self {
         let (width, height) = image.dimensions();
         let longest = width.max(height).max(1);
@@ -128,23 +163,26 @@ struct Canvas {
     pixels: Vec<u8>,
     size: (u32, u32),
     points: (f32, f32),
+    scale: f32,
 }
 
 impl Canvas {
     fn new(width: f32, height: f32) -> Self {
+        let scale = SCALE.get();
         let size = (
-            (width * SCALE).ceil() as u32,
-            (height * SCALE).ceil() as u32,
+            (width * scale).ceil() as u32,
+            (height * scale).ceil() as u32,
         );
         Self {
             pixels: vec![0; size.0 as usize * size.1 as usize * 4],
             size,
             points: (width, height),
+            scale,
         }
     }
 
     fn dot(&mut self, x: f32, y: f32, radius: f32, color: [u8; 3], alpha: f32) {
-        let (x, y, radius) = (x * SCALE, y * SCALE, radius * SCALE);
+        let (x, y, radius) = (x * self.scale, y * self.scale, radius * self.scale);
         let span = |middle: f32, limit: u32| {
             (middle - radius - 1.0).max(0.0) as u32
                 ..((middle + radius + 1.0).max(0.0).ceil() as u32).min(limit)
@@ -174,21 +212,23 @@ impl Canvas {
 }
 
 thread_local! {
-    static CACHE: RefCell<VecDeque<(Key, Picture)>> = const { RefCell::new(VecDeque::new()) };
+    static CACHE: RefCell<VecDeque<(Key, f32, Picture)>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn cached(key: Key, draw: impl FnOnce() -> Canvas) -> Picture {
+    let scale = SCALE.get();
     CACHE.with_borrow_mut(|cache| {
-        let entry = match cache.iter().position(|(known, _)| *known == key) {
+        let known = |(known, at, _): &(Key, f32, Picture)| *known == key && *at == scale;
+        let entry = match cache.iter().position(known) {
             Some(index) => cache.remove(index).expect("cached picture index"),
             None => {
                 if cache.len() == CACHE_LIMIT {
                     cache.pop_front();
                 }
-                (key, draw().finish())
+                (key, scale, draw().finish())
             }
         };
-        let picture = entry.1.clone();
+        let picture = entry.2.clone();
         cache.push_back(entry);
         picture
     })
@@ -342,6 +382,16 @@ pub(crate) fn space(active: bool, used: bool, urgent: bool) -> Picture {
     })
 }
 
+/// An app's icon among others, in dots large enough to see at this size.
+pub(crate) fn tile(name: &str, grid: &Grid, pitch: u32, tint: Option<[u8; 3]>) -> Picture {
+    let key = Key::Tile {
+        name: name.to_owned(),
+        pitch,
+        tint,
+    };
+    cached(key, || draw_icon(&grid.coarser(TILE), TILE * pitch, tint))
+}
+
 /// `tint` replaces the icon's own colours.
 pub(crate) fn icon(name: &str, grid: &Grid, size: u32, tint: Option<[u8; 3]>) -> Picture {
     let key = Key::Icon {
@@ -349,24 +399,26 @@ pub(crate) fn icon(name: &str, grid: &Grid, size: u32, tint: Option<[u8; 3]>) ->
         size,
         tint,
     };
-    cached(key, || {
-        let mut canvas = Canvas::new(size as f32, size as f32);
-        let pitch = size as f32 / grid.side as f32;
-        for (at, &[r, g, b, alpha]) in grid.cells.iter().enumerate() {
-            let alpha = alpha as f32 / 255.0;
-            if alpha > 0.1 {
-                let (column, row) = (at as u32 % grid.side, at as u32 / grid.side);
-                canvas.dot(
-                    (column as f32 + 0.5) * pitch,
-                    (row as f32 + 0.5) * pitch,
-                    pitch * 0.38 * alpha.sqrt(),
-                    tint.unwrap_or([r, g, b]),
-                    0.92 * alpha,
-                );
-            }
+    cached(key, || draw_icon(grid, size, tint))
+}
+
+fn draw_icon(grid: &Grid, size: u32, tint: Option<[u8; 3]>) -> Canvas {
+    let mut canvas = Canvas::new(size as f32, size as f32);
+    let pitch = size as f32 / grid.side as f32;
+    for (at, &[r, g, b, alpha]) in grid.cells.iter().enumerate() {
+        let alpha = alpha as f32 / 255.0;
+        if alpha > 0.1 {
+            let (column, row) = (at as u32 % grid.side, at as u32 / grid.side);
+            canvas.dot(
+                (column as f32 + 0.5) * pitch,
+                (row as f32 + 0.5) * pitch,
+                pitch * 0.38 * alpha.sqrt(),
+                tint.unwrap_or([r, g, b]),
+                0.92 * alpha,
+            );
         }
-        canvas
-    })
+    }
+    canvas
 }
 
 /// The overlay's wave gone flat, for a problem.

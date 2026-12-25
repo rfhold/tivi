@@ -213,7 +213,7 @@ fn name(user: u32) -> Option<String> {
 /// can read command lines.
 async fn ask(request: &Request) -> Result<bool, String> {
     let shown = async {
-        let mut prompt = tokio::process::Command::new(std::env::current_exe()?)
+        let mut prompt = tokio::process::Command::new(crate::mode::program()?)
             .arg("admin-prompt")
             .stdin(Stdio::piped())
             .kill_on_drop(true)

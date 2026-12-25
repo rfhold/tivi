@@ -336,6 +336,17 @@ impl Security {
         }
     }
 
+    /// What access points of one network have in common. Many offer WPA2 and
+    /// WPA3 on most bands but only WPA3 on 6 GHz, with the same password.
+    fn shared(one: Option<Self>, other: Option<Self>) -> Option<Self> {
+        match (one?, other?) {
+            (one, other) if one == other => Some(one),
+            (Self::Transition, Self::Psk | Self::Sae)
+            | (Self::Psk | Self::Sae, Self::Transition) => Some(Self::Transition),
+            _ => None,
+        }
+    }
+
     fn id_prefix(self) -> &'static str {
         match self {
             Self::Open => "join:open:",
@@ -401,11 +412,17 @@ impl Nearby {
     }
 
     fn merge(&mut self, candidate: AccessPoint) {
-        if self.security != candidate.security {
-            self.security = None;
-        }
         self.signal = self.signal.max(candidate.signal);
         self.current |= candidate.current;
+        let kept = self.security;
+        self.security = Security::shared(kept, candidate.security);
+        if self.security.is_some() && kept != candidate.security {
+            // Only one that takes either kind of client stands for them all.
+            if candidate.security == self.security {
+                self.target = candidate;
+            }
+            return;
+        }
         let preference = |ap: &AccessPoint| (!ap.device_connected, ap.signal);
         if preference(&candidate) > preference(&self.target)
             || preference(&candidate) == preference(&self.target)
@@ -439,7 +456,7 @@ fn nearby_rows(networks: BTreeMap<Vec<u8>, Nearby>, can_join: bool) -> Vec<Row> 
                 id,
                 "Available networks",
                 display_label(&String::from_utf8_lossy(&ssid), "Unnamed network"),
-                format!("{}% signal · {status}", network.signal),
+                format!("{}% · {status}", network.signal),
                 can_join && network.security.is_some() && !network.current,
             )
         })
@@ -1850,6 +1867,22 @@ mod tests {
                 .as_str(),
             "/ap/2"
         );
+        for turned in [false, true] {
+            let mut bands = [
+                candidate("/ap/1", Some(Security::Sae), 90, false),
+                candidate("/ap/2", Some(Security::Transition), 60, false),
+            ];
+            if turned {
+                bands.reverse();
+            }
+            let [first, second] = bands;
+            let mut mixed = Nearby::new(first);
+            mixed.merge(second);
+            mixed.merge(candidate("/ap/3", Some(Security::Sae), 95, false));
+            assert_eq!(mixed.security, Some(Security::Transition));
+            assert_eq!(mixed.target.path.as_str(), "/ap/2");
+            assert_eq!(mixed.signal, 95);
+        }
         let mut ambiguous = Nearby::new(candidate("/ap/1", Some(Security::Psk), 80, false));
         ambiguous.merge(candidate("/ap/2", Some(Security::Open), 30, false));
         assert!(selection.target(matches(ambiguous, different())).is_err());

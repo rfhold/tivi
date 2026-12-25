@@ -17,7 +17,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
-use crate::config;
+use crate::{config, mode};
 
 const MAX_CATALOG_ENTRIES: usize = 16_384;
 const MAX_CATALOG_DEPTH: usize = 8;
@@ -91,7 +91,7 @@ struct Workspace {
 }
 
 pub(crate) async fn installed() -> Vec<Registered> {
-    tokio::task::spawn_blocking(|| catalog(&current_application_dirs(), listing()))
+    tokio::task::spawn_blocking(|| listed(&current_application_dirs(), listing()))
         .await
         .unwrap_or_default()
 }
@@ -195,11 +195,47 @@ pub(crate) async fn ask(request: &str) -> Result<(), String> {
     })
 }
 
-/// Opens one of Tivi's pages in a window. Niri starts it, so it outlives the caller.
+/// Opens one of Tivi's pages in a window.
 pub(crate) async fn open_page(page: &'static str) -> Result<(), String> {
-    let tivi = env::current_exe().map_err(|error| error.to_string())?;
-    let request = serde_json::json!({ "Action": { "Spawn": { "command": [tivi, page] } } });
+    spawn_tivi(&[page]).await
+}
+
+/// Niri starts it, so it outlives the caller.
+pub(crate) async fn spawn_tivi(words: &[&str]) -> Result<(), String> {
+    let tivi = mode::program().map_err(|error| error.to_string())?;
+    let mut command = vec![tivi.to_str().ok_or("Tivi’s path is not text")?];
+    command.extend(words);
+    let request = serde_json::json!({ "Action": { "Spawn": { "command": command } } });
     ask(&request.to_string()).await
+}
+
+/// The layers Niri shows, as it describes them.
+pub(crate) async fn layers() -> Result<String, String> {
+    let mut command = niri()?;
+    command.arg("layers");
+    read_json::<serde_json::Value>(command)
+        .await
+        .map(|layers| layers.to_string())
+}
+
+pub(crate) async fn tivi_open() -> Result<bool, String> {
+    let is_tivi = |window: &Window| window.app_id.as_deref() == Some("tivi");
+    Ok(windows().await?.iter().any(is_tivi))
+}
+
+/// Asks every Tivi window to close. False if there was none.
+pub(crate) async fn close_tivi() -> Result<bool, String> {
+    let windows = windows().await?;
+    let mut any = false;
+    for window in windows
+        .iter()
+        .filter(|window| window.app_id.as_deref() == Some("tivi"))
+    {
+        any = true;
+        // It may have closed since.
+        let _ = close_window(window.id).await;
+    }
+    Ok(any)
 }
 
 /// Starts an app whether or not it is already open.
@@ -227,7 +263,7 @@ struct Timestamp {
 
 pub(crate) async fn scan() -> Apps {
     let (registered, windows) = tokio::join!(
-        tokio::task::spawn_blocking(|| catalog(&current_application_dirs(), listing())),
+        tokio::task::spawn_blocking(|| listed(&current_application_dirs(), listing())),
         windows()
     );
     let registered = registered.unwrap_or_default();
@@ -453,7 +489,7 @@ async fn validate_registration(app: &Registered) -> Result<(), String> {
 }
 
 fn is_registered(app: &Registered, dirs: &[PathBuf], listing: Listing) -> bool {
-    catalog(dirs, listing)
+    listed(dirs, listing)
         .iter()
         .any(|entry| entry.id == app.id && entry.desktop_path == app.desktop_path)
 }
@@ -652,6 +688,15 @@ fn listing() -> Listing {
     } else {
         Listing::Registered
     }
+}
+
+/// An empty Home is no use, so with nothing registered it has everything.
+fn listed(dirs: &[PathBuf], listing: Listing) -> Vec<Registered> {
+    let apps = catalog(dirs, listing);
+    if apps.is_empty() && listing == Listing::Registered {
+        return catalog(dirs, Listing::Installed);
+    }
+    apps
 }
 
 fn catalog(dirs: &[PathBuf], listing: Listing) -> Vec<Registered> {

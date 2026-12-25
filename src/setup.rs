@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::{fs, io, process};
 
-use crate::config;
+use crate::config::{self, Mode};
 use crate::settings::niri::{DISPLAYS, HEADER, INPUT};
 
 const INCLUDE: &str = "include \"./tivi.kdl\"";
@@ -29,7 +29,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let yes = words.contains(&"--yes");
     words.retain(|word| *word != "--yes");
     let mode = match words[..] {
-        [mode @ ("htpc" | "pc")] => Some(mode),
+        ["htpc"] => Some(Mode::Htpc),
+        ["pc"] => Some(Mode::Pc),
         ["--undo"] => None,
         _ => return Err(USAGE.into()),
     };
@@ -46,19 +47,43 @@ pub(crate) fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         println!("Nothing was changed.");
         return Ok(());
     }
-    let niri = home.join("niri/config.kdl");
-    let before = keep(&changes)?;
-    if let Err(error) = apply(&changes).and_then(|()| validate(&niri)) {
+    commit(&home, &changes)?;
+    println!("Done. Niri has already reloaded its config; log out and in to start Tivi.");
+    Ok(())
+}
+
+/// Whether this session's Niri uses the files that setup writes.
+pub(crate) fn done(home: &Path) -> bool {
+    fs::read_to_string(home.join("niri/config.kdl"))
+        .is_ok_and(|niri| niri.lines().any(|line| line.trim() == INCLUDE))
+}
+
+/// Puts another mode in the files. Niri reloads its own at once.
+pub(crate) fn write_mode(home: &Path, mode: Mode) -> Result<(), Box<dyn Error>> {
+    commit(home, &plan(home, Some(mode))?)
+}
+
+fn commit(home: &Path, changes: &[Change]) -> Result<(), Box<dyn Error>> {
+    let before = keep(changes)?;
+    if let Err(error) = apply(changes).and_then(|()| validate(&home.join("niri/config.kdl"))) {
         for change in &before {
             write(change)?;
         }
         return Err(format!("{error}\nYour files are as they were.").into());
     }
-    println!("Done. Niri has already reloaded its config; log out and in to start Tivi.");
     Ok(())
 }
 
-fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> {
+/// Tivi's settings with another mode, and everything else as it was.
+fn with_mode(contents: &str, mode: Mode) -> Result<String, Box<dyn Error>> {
+    let mut document: toml_edit::DocumentMut = contents.parse()?;
+    if document.get("mode").and_then(|mode| mode.as_str()) != Some(mode.word()) {
+        document["mode"] = toml_edit::value(mode.word());
+    }
+    Ok(document.to_string())
+}
+
+fn plan(home: &Path, mode: Option<Mode>) -> Result<Vec<Change>, Box<dyn Error>> {
     let config = config::file(home);
     let niri = home.join("niri/config.kdl");
     let rules = home.join("niri/tivi.kdl");
@@ -69,24 +94,25 @@ fn plan(home: &Path, mode: Option<&str>) -> Result<Vec<Change>, Box<dyn Error>> 
         )
     })?;
     let mut wanted = Vec::new();
-    let pc = mode == Some("pc");
+    // Tivi does some of its jobs in either mode.
+    let off = mode.is_some();
     for path in configs(&niri)? {
         if let Some(contents) = read(&path)? {
-            wanted.push((path, Some(shell(&contents, pc))));
+            wanted.push((path, Some(shell(&contents, off))));
         }
     }
-    let shelled = shell(&current, pc);
+    let shelled = shell(&current, off);
     let without: String = shelled
         .split_inclusive('\n')
         .filter(|line| ![INCLUDE, DISPLAYS_INCLUDE].contains(&line.trim()))
         .collect();
     if let Some(mode) = mode {
-        // Someone's own flags outlive a second run with the same mode.
-        let line = format!("mode = \"{mode}\"");
-        if !read(&config)?.is_some_and(|old| old.lines().any(|old| old.trim() == line)) {
-            wanted.push((config, Some(format!("{line}\n"))));
-        }
-        let snippet = if mode == "pc" { PC } else { HTPC };
+        let settings = with_mode(&read(&config)?.unwrap_or_default(), mode)?;
+        wanted.push((config, Some(settings)));
+        let snippet = match mode {
+            Mode::Pc => PC,
+            Mode::Htpc => HTPC,
+        };
         wanted.push((rules, Some(snippet.into())));
         for name in [DISPLAYS, INPUT] {
             let path = home.join("niri").join(name);
@@ -272,7 +298,7 @@ mod tests {
             Self(path)
         }
 
-        fn set(&self, mode: Option<&str>) {
+        fn set(&self, mode: Option<Mode>) {
             apply(&plan(&self.0, mode).unwrap()).unwrap();
         }
 
@@ -290,13 +316,13 @@ mod tests {
     #[test]
     fn setup_is_repeatable_and_undo_restores_the_config() {
         let home = Home::new("undo", "input {\n}\n");
-        home.set(Some("pc"));
+        home.set(Some(Mode::Pc));
         let niri = home.get("niri/config.kdl").unwrap();
         assert_eq!(
             niri,
             format!("{DISPLAYS_INCLUDE}\ninput {{\n}}\n{INCLUDE}\n")
         );
-        assert!(plan(&home.0, Some("pc")).unwrap().is_empty());
+        assert!(plan(&home.0, Some(Mode::Pc)).unwrap().is_empty());
         home.set(None);
         assert_eq!(home.get("niri/config.kdl").unwrap(), "input {\n}\n");
         assert_eq!(home.get("niri/tivi.kdl"), None);
@@ -310,27 +336,34 @@ mod tests {
         let start = "// apps\n    spawn-at-startup \"noctalia\"\nspawn-at-startup \"other\"\n";
         fs::create_dir_all(home.0.join("niri/cfg")).unwrap();
         fs::write(home.0.join("niri/cfg/start.kdl"), start).unwrap();
-        home.set(Some("pc"));
+        home.set(Some(Mode::Pc));
         let off = home.get("niri/cfg/start.kdl").unwrap();
         assert_eq!(
             off,
             format!("// apps\n    {NOCTALIA_OFF}\nspawn-at-startup \"other\"\n")
         );
-        assert!(plan(&home.0, Some("pc")).unwrap().is_empty());
+        assert!(plan(&home.0, Some(Mode::Pc)).unwrap().is_empty());
+        home.set(Some(Mode::Htpc));
+        assert_eq!(home.get("niri/cfg/start.kdl").unwrap(), off);
+        assert!(done(&home.0));
         home.set(None);
+        assert!(!done(&home.0));
         assert_eq!(home.get("niri/cfg/start.kdl").unwrap(), start);
     }
 
     #[test]
-    fn own_flags_survive_a_second_run() {
+    fn own_settings_survive_a_change_of_mode() {
         let home = Home::new("flags", "");
         let own = "mode = \"pc\"\n[flags]\nnotifications = true\n";
         fs::create_dir_all(home.0.join("tivi")).unwrap();
         fs::write(home.0.join("tivi/config.toml"), own).unwrap();
-        home.set(Some("pc"));
+        home.set(Some(Mode::Pc));
         assert_eq!(home.get("tivi/config.toml").unwrap(), own);
-        home.set(Some("htpc"));
-        assert_eq!(home.get("tivi/config.toml").unwrap(), "mode = \"htpc\"\n");
+        home.set(Some(Mode::Htpc));
+        assert_eq!(
+            home.get("tivi/config.toml").unwrap(),
+            own.replace("pc", "htpc")
+        );
     }
 
     #[test]
@@ -340,7 +373,7 @@ mod tests {
         let real = home.0.join("real.kdl");
         fs::rename(&link, &real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        home.set(Some("htpc"));
+        home.set(Some(Mode::Htpc));
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(
             fs::read_to_string(&real).unwrap(),

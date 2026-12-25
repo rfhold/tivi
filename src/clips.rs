@@ -52,7 +52,7 @@ fn save(clips: &[String]) -> io::Result<()> {
 pub(crate) fn watch() -> Result<(), Box<dyn Error>> {
     let error = Command::new("wl-paste")
         .args(["--type", "text", "--watch"])
-        .arg(env::current_exe()?)
+        .arg(crate::mode::program()?)
         .arg("clipboard-keep")
         .exec();
     Err(format!("could not run wl-paste: {error}").into())

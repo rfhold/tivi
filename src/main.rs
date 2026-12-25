@@ -3,12 +3,14 @@ mod apps;
 mod bar;
 mod clips;
 mod config;
+mod curtain;
 mod device;
 mod dots;
 mod glide;
 mod keys;
 mod launcher;
 mod lock;
+mod mode;
 mod overlay;
 mod remote;
 mod session;
@@ -17,6 +19,7 @@ mod setup;
 mod status;
 mod tray;
 mod ui;
+mod waiting;
 mod wifi_form;
 
 use std::time::{Duration, Instant};
@@ -56,6 +59,7 @@ struct Tivi {
     select_hold: Option<SelectHold>,
     select_nonce: u64,
     audio: Option<device::AudioState>,
+    audio_checked: bool,
     power: device::PowerState,
     checking_device: bool,
     device_epoch: u64,
@@ -69,6 +73,9 @@ struct Tivi {
     settings_waiting_refresh: bool,
     settings_error: Option<String>,
     settings_read_error: Option<String>,
+    settings_read: bool,
+    /// Looking for networks or devices, so more rows may come.
+    settings_scanning: bool,
     update_status: Option<String>,
     display_preview: Option<(settings::Preview, Instant)>,
     display_applying: bool,
@@ -78,6 +85,8 @@ struct Tivi {
     wifi: Option<WifiSetup>,
     wifi_visit: u64,
     window: Option<window::Id>,
+    /// Each window with the scale of its display.
+    scales: Vec<(window::Id, f32)>,
     /// Opened at one page, so leaving it closes the window.
     page_only: bool,
     /// Lies behind the windows, so its pages open in windows of their own.
@@ -115,6 +124,7 @@ struct SelectHold {
 enum Message {
     Tick,
     Opened(window::Id),
+    Scale(window::Id, f32),
     CloseRequested(window::Id),
     Home,
     HomeFocused(Result<(), String>),
@@ -179,6 +189,7 @@ fn main() {
         Some("clipboard") => launcher::run(true),
         Some(panel @ ("controls" | "notifications")) => bar::show(panel),
         Some("setup") => setup::run(&arguments[1..]),
+        Some("mode") => mode::run(&arguments[1..]),
         // Shows the Tivi that is running, or becomes it.
         Some("open") if config::flags().summoned => launcher::run(false),
         Some("open") if remote::show_home() => Ok(()),
@@ -194,7 +205,7 @@ fn main() {
             println!("tivi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(_) => Err("usage: tivi [open | clipboard | controls | notifications | admin | lock | idle | desktop | bar | overlay | setup | settings | network | bluetooth | display | audio | update | power | --version]".into()),
+        Some(_) => Err("usage: tivi [open | clipboard | controls | notifications | admin | lock | idle | desktop | bar | overlay | setup | mode | settings | network | bluetooth | display | audio | update | power | --version]".into()),
     };
     if let Err(error) = result {
         eprintln!("tivi: {error}");
@@ -225,7 +236,7 @@ fn home(page: Option<Action>) -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     settings.platform_specific.application_id = "tivi".into();
-    iced::application(move || Tivi::open_at(page), Tivi::update, Tivi::view)
+    iced::application(move || Tivi::open_at(page), Tivi::update, Tivi::view_window)
         .window(settings)
         .title("tivi")
         .theme(Theme::Dark)
@@ -238,15 +249,19 @@ fn home(page: Option<Action>) -> Result<(), Box<dyn std::error::Error>> {
 /// Home as the desktop of every display.
 fn desktop() -> Result<(), Box<dyn std::error::Error>> {
     iced_layershell::daemon(
-        || Tivi {
-            desktop: true,
-            in_front: false,
-            navigation: if config::flags().bar {
-                Navigation::apps_only()
-            } else {
-                Navigation::default()
-            },
-            ..Tivi::new()
+        || {
+            let tivi = Tivi {
+                desktop: true,
+                in_front: false,
+                navigation: if config::flags().bar {
+                    Navigation::apps_only()
+                } else {
+                    Navigation::default()
+                },
+                ..Tivi::new()
+            };
+            // The first look at the apps, without waiting for the clock.
+            (tivi, Task::done(Message::Tick))
         },
         || "tivi-desktop".to_owned(),
         Tivi::update,
@@ -275,8 +290,9 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
 impl Tivi {
     fn open_at(page: Option<Action>) -> (Self, Task<Message>) {
         let mut tivi = Self::new();
+        tivi.navigation.other_mode = mode::other();
         let Some(page) = page else {
-            return (tivi, Task::none());
+            return (tivi, Task::done(Message::Tick));
         };
         let settings = match page {
             Action::Open(_) => tivi.update(Message::Clicked(Action::Settings)),
@@ -303,6 +319,7 @@ impl Tivi {
             select_hold: None,
             select_nonce: 0,
             audio: None,
+            audio_checked: false,
             power: device::PowerState::default(),
             checking_device: false,
             device_epoch: 0,
@@ -316,6 +333,8 @@ impl Tivi {
             settings_waiting_refresh: false,
             settings_error: None,
             settings_read_error: None,
+            settings_read: false,
+            settings_scanning: false,
             update_status: None,
             display_preview: None,
             display_applying: false,
@@ -325,6 +344,7 @@ impl Tivi {
             wifi: None,
             wifi_visit: 0,
             window: None,
+            scales: Vec::new(),
             page_only: false,
             desktop: false,
             scrolled: 0.0,
@@ -354,9 +374,15 @@ impl Tivi {
         match message {
             Message::Opened(id) => {
                 self.window = Some(id);
+                let scale = window::scale_factor(id).map(move |scale| Message::Scale(id, scale));
                 if config::flags().fullscreen_home {
-                    return window::set_mode(id, window::Mode::Fullscreen);
+                    return Task::batch([window::set_mode(id, window::Mode::Fullscreen), scale]);
                 }
+                return scale;
+            }
+            Message::Scale(id, scale) => {
+                self.scales.retain(|(known, _)| *known != id);
+                self.scales.push((id, scale));
             }
             Message::CloseRequested(id) => {
                 self.close_requested = Some(id);
@@ -395,10 +421,16 @@ impl Tivi {
                     // It looks again as soon as it is back in use.
                     return Task::none();
                 }
+                // The scale can change, and is not always right at first.
+                let scales = self.scales.iter().map(|&(id, _)| {
+                    window::scale_factor(id).map(move |scale| Message::Scale(id, scale))
+                });
+                let scales = Task::batch(scales);
                 return Task::batch([
                     self.scan_apps(),
                     self.refresh_device(),
                     self.refresh_settings(),
+                    scales,
                 ]);
             }
             Message::Remote(input) => {
@@ -483,6 +515,7 @@ impl Tivi {
             }
             Message::AudioChecked(epoch, result) => {
                 self.checking_device = false;
+                self.audio_checked = true;
                 if epoch == self.device_epoch {
                     self.audio = result.ok();
                     self.sync_device_navigation();
@@ -525,6 +558,7 @@ impl Tivi {
                     self.settings_poll = None;
                     if self.settings_epoch == epoch {
                         self.settings_waiting_refresh = false;
+                        self.settings_read = true;
                         match result {
                             Ok(rows) => {
                                 self.settings_rows = rows;
@@ -742,6 +776,7 @@ impl Tivi {
             DeviceRequest::Power(action) => {
                 Task::perform(device::power_action(action), Message::PowerFinished)
             }
+            DeviceRequest::SwitchMode => Task::perform(mode::switch(), Message::PowerFinished),
         }
     }
 
@@ -772,6 +807,8 @@ impl Tivi {
             self.settings_waiting_refresh = false;
             self.settings_error = None;
             self.settings_read_error = None;
+            self.settings_read = false;
+            self.settings_scanning = false;
         }
         if let Some((_, deadline)) = self.display_preview.as_ref() {
             let now = Instant::now();
@@ -871,6 +908,7 @@ impl Tivi {
             return Task::none();
         }
         self.settings_busy = true;
+        self.settings_scanning = id == "scan" || id.ends_with("/scan");
         self.display_applying = page == settings::Page::Display;
         self.settings_epoch = self.settings_epoch.wrapping_add(1);
         self.sync_settings_navigation();
@@ -1072,7 +1110,7 @@ impl Tivi {
             .map(|_| Message::Tick),
             window::open_events().map(Message::Opened),
             window::close_requests().map(Message::CloseRequested),
-            if self.desktop {
+            if self.desktop || self.page_only {
                 Subscription::none()
             } else {
                 remote::subscription().map(|()| Message::Home)
@@ -1114,7 +1152,17 @@ impl Tivi {
         self.wifi.as_ref().filter(|setup| !setup.dismiss_on_finish)
     }
 
-    fn view_on(&self, _: window::Id) -> Element<'_, Message> {
+    fn view_window(&self) -> Element<'_, Message> {
+        match self.window {
+            Some(id) => self.view_on(id),
+            None => self.view(),
+        }
+    }
+
+    fn view_on(&self, id: window::Id) -> Element<'_, Message> {
+        if let Some((_, scale)) = self.scales.iter().find(|(known, _)| *known == id) {
+            dots::set_scale(*scale);
+        }
         self.view()
     }
 
@@ -1134,11 +1182,15 @@ impl Tivi {
             self.app_error,
             DeviceView {
                 audio: self.audio.as_ref(),
+                audio_waiting: self.audio.is_none() && !self.audio_checked,
                 power: &self.power,
                 busy: self.device_busy,
                 error: self.device_error,
                 settings_rows: &self.settings_rows,
                 settings_busy: self.settings_controls_locked(),
+                settings_waiting: self.settings_read_error.is_none()
+                    && (!self.settings_read || self.settings_controls_locked()),
+                settings_scanning: self.settings_scanning && self.settings_controls_locked(),
                 settings_error: self
                     .settings_error
                     .as_deref()

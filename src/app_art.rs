@@ -14,7 +14,7 @@ use crate::tray::Graphic;
 
 const ICON_SIZE: u32 = 128;
 const MAX_BYTES: u64 = 512 * 1024;
-const CACHE_LIMIT: usize = 64;
+const CACHE_LIMIT: usize = 256;
 
 #[derive(Clone)]
 pub(crate) struct Art {

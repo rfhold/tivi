@@ -2,7 +2,7 @@
 
 Tivi is a fullscreen interface for Niri. The top bar shows the local time in 12-hour format, with Settings and Power icons on the right.
 
-The Scope look draws the clock, levels, focus, and large icons as fine dots on true black. Warm white marks where you are, cool blue is what Tivi reports, and coral is a problem. Settings keeps its categories on the left and opens each one on the right. Small windows use a single column instead. Only the agent’s annotations and activity indicators shimmer. See the [reskin study](design/reskin.html); Tivi uses direction C.
+The Scope look draws the clock, levels, focus, and large icons as fine dots on true black. Warm white marks where you are, cool blue is what Tivi reports, and coral is a problem. Settings keeps its categories on the left and opens each one on the right. Small windows use a single column instead. While Tivi waits for results, grey placeholder blocks hold their place. Only those, the agent’s annotations, and activity indicators shimmer. See the [reskin study](design/reskin.html); Tivi uses direction C.
 
 Apps in the same D-Bus session can publish StatusNotifier icons. Tivi shows them just to the left of Settings and hides the tray when empty. The icons are display-only; they don't switch windows or show app menus.
 
@@ -54,9 +54,9 @@ just package
 sudo pacman -U target/packages/tivi-*.pkg.tar.zst
 ```
 
-Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds two `include` lines to `niri/config.kdl`. In PC mode it also turns off the line that starts Noctalia, if there is one. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` reverses all of it.
+Then run `tivi setup pc` on a desktop or laptop, or `tivi setup htpc` on a TV. It shows each change and asks before making it. It writes `tivi/config.toml` and `niri/tivi.kdl` in your config directory and adds two `include` lines to `niri/config.kdl`. It also turns off the line that starts Noctalia, if there is one. If Niri rejects the result, your files go back to how they were. `tivi setup --undo` reverses all of it.
 
-In PC mode, Home is the desktop: it lies behind your windows on every display and lists your apps, and nothing the bar already shows. On a workspace with no windows, the keyboard controls it. Otherwise, windows keep the keyboard, and you can still click whatever part of Home shows.
+Home shows your apps as a grid of dot icons. In PC mode, Home is the desktop: it lies behind your windows on every display and lists your apps, and nothing the bar already shows. On a workspace with no windows, the keyboard controls it. Otherwise, windows keep the keyboard, and you can still click whatever part of Home shows.
 
 The bar shows workspaces, the time, the tray, network, sound, notifications, and battery. Mod+S opens quick controls and Mod+N opens past notifications; clicking the bar does the same. Scroll over the speaker to change the volume, or right-click it to mute. Arrow keys, Enter, and Escape work in every panel, Shift+Enter opens the settings page or menu behind an item, and Delete dismisses a notification. Night light needs `gammastep`.
 
@@ -87,6 +87,10 @@ Settings covers the network, Bluetooth, displays, sound, keyboard, touchpad, mou
 
 Mod+Shift+Q opens the power page and Mod+Shift+S opens settings. The launcher also finds Lock, Sleep, and Log Out. When an app wants administrator rights, Tivi asks for your password. The volume, microphone, brightness, and media keys work on the lock screen too.
 
+Windows get thin borders in Tivi's colours, bright on the one in use. `niri/tivi.kdl` comes last in your Niri config, so it wins over your own borders. To change them, put them in a file of your own and `include` it below the `tivi.kdl` line.
+
+Mod+Shift+T switches between PC and HTPC mode without logging out. So do the **HTPC mode** tile in quick controls, the launcher, the power page in either mode, and `tivi mode htpc|pc|toggle`. Your apps stay open, but notification history starts again. HTPC mode does not lock the screen when idle or before sleep; Mod+Alt+L still locks it. To keep automatic locking in both modes, set `idle_lock = true` as below.
+
 A mode is a set of defaults. Override any of them in `~/.config/tivi/config.toml`, then restart Tivi:
 
 ```toml
@@ -100,7 +104,7 @@ volume_display = false
 |---|---|---|---|
 | `fullscreen_home` | true | false | Home covers the screen instead of opening as a window |
 | `summoned` | false | true | `tivi open` shows the launcher panel instead of Home, and it closes after use |
-| `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi |
+| `all_apps` | false | true | Home lists every installed app, not only those registered with Tivi. With none registered, it lists them all either way |
 | `desktop` | false | true | Home is the desktop, behind every window. With `bar`, it lists only apps |
 | `bar` | false | true | Tivi shows its bar and panels |
 | `notifications` | true | true | The overlay shows app notifications |
@@ -110,7 +114,7 @@ volume_display = false
 | `clipboard_history` | false | true | Tivi remembers copied text until logout |
 | `desktop_settings` | false | true | Settings includes input, default apps, and lock and sleep times |
 
-Only one desktop shell can run at a time. `tivi setup pc` keeps Noctalia from starting, and `tivi setup --undo` lets it start again. Log out and in after either one. Turn off any other shell yourself.
+Only one desktop shell can run at a time. `tivi setup` keeps Noctalia from starting, and `tivi setup --undo` lets it start again. Log out and in after either one. Turn off any other shell yourself.
 
 ## Publish
 
